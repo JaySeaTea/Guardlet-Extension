@@ -92,7 +92,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.2');
+  assert.equal(parsed.version, '1.2.3');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -400,3 +400,122 @@ test('HAR regression: spoofs /abd/abd.js probe, strips Ad-Shield inline script h
   assert.ok(setIntervalFn('window.uiTick()', 1000) > 0);
 });
 
+test('Fox News / Admiral regression: inject-dynamic.js intercepts known and rotating third-party Admiral loaders without blocking first-party scripts', async () => {
+  const dynSrc = buildInjectDynamicScript(DEFAULT_CONFIG);
+  const nativeSrcCalls: string[] = [];
+  const nativeSetAttrCalls: Array<[string, string]> = [];
+  let nativeFetchCalls = 0;
+
+  function MockElement(this: Record<string, unknown>) {
+    this.tagName = 'SCRIPT';
+    this.onerror = null;
+    this.onload = null;
+  }
+  MockElement.prototype.setAttribute = function setAttribute(name: string, value: string) {
+    nativeSetAttrCalls.push([name, value]);
+  };
+  MockElement.prototype.dispatchEvent = function dispatchEvent(this: Record<string, unknown>, evt: { type: string }) {
+    if (evt.type === 'load' && typeof this.onload === 'function') {
+      (this.onload as (e: unknown) => void)(evt);
+    }
+    return true;
+  };
+
+  function MockHTMLScriptElement(this: Record<string, unknown>) {
+    this.tagName = 'SCRIPT';
+    this.onerror = null;
+    this.onload = null;
+    this._src = '';
+  }
+  MockHTMLScriptElement.prototype = Object.create(MockElement.prototype);
+  Object.defineProperty(MockHTMLScriptElement.prototype, 'src', {
+    get() { return (this as Record<string, unknown>)._src; },
+    set(value: string) {
+      nativeSrcCalls.push(value);
+      (this as Record<string, unknown>)._src = value;
+    },
+    configurable: true,
+  });
+
+  const win: Record<string, unknown> = {
+    location: {
+      hostname: 'www.foxnews.com',
+      href: 'https://www.foxnews.com/media/sample-article',
+    },
+    confirm: () => true,
+    Element: MockElement,
+    HTMLScriptElement: MockHTMLScriptElement,
+    fetch: () => {
+      nativeFetchCalls += 1;
+      return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
+    },
+    setTimeout: () => 1,
+    setInterval: () => 2,
+  };
+
+  new Function('window', 'console', dynSrc)(win, { info: () => {} });
+
+  const makeScript = () =>
+    new (MockHTMLScriptElement as unknown as new () => {
+      src: string;
+      onerror: (() => void) | null;
+      onload: (() => void) | null;
+      setAttribute: (name: string, value: string) => void;
+    })();
+
+  // 1. Known Admiral domain from Fox News log via script.src
+  let loadedKnown = false;
+  const known = makeScript();
+  known.onerror = () => { throw new Error('onerror should have been cleared'); };
+  known.onload = () => { loadedKnown = true; };
+  known.src = 'https://flagsflyforever.com/static/js/l7ec1bnu8/pvh.js';
+  assert.equal(known.onerror, null);
+  await Promise.resolve();
+  assert.equal(loadedKnown, true);
+
+  // 2. Backup domain via setAttribute('src', ...)
+  let loadedBackup = false;
+  const backup = makeScript();
+  backup.onerror = () => { throw new Error('onerror should have been cleared'); };
+  backup.onload = () => { loadedBackup = true; };
+  backup.setAttribute('src', 'https://succeedscene.com/static/js/rd6yj9h4o/bk1.js');
+  assert.equal(backup.onerror, null);
+  await Promise.resolve();
+  assert.equal(loadedBackup, true);
+
+  // 3. Brand-new unknown rotating third-party Admiral domain (broad heuristic)
+  let loadedRotating = false;
+  const rotating = makeScript();
+  rotating.onerror = () => { throw new Error('onerror should have been cleared'); };
+  rotating.onload = () => { loadedRotating = true; };
+  rotating.src = 'https://randomnewdomain.example/static/js/ab12cd34e/xyz.js?r=1';
+  assert.equal(rotating.onerror, null);
+  await Promise.resolve();
+  assert.equal(loadedRotating, true);
+
+  assert.equal(nativeSrcCalls.length, 0);
+  assert.equal(nativeSetAttrCalls.length, 0);
+
+  // 4. Admiral pubimgs.net badge fetch resolves with synthetic 200 OK
+  const badgeRes = await (win.fetch as (u: string) => Promise<Response>)(
+    'https://pubimgs.net/412d3636313641453432344437443339383630304634333636392d31_logo.svg'
+  );
+  assert.equal(badgeRes.status, 200);
+  assert.equal(nativeFetchCalls, 0);
+
+  // 5. Same-site, subdomain, and non-Admiral third-party scripts pass through untouched
+  const firstParty = makeScript();
+  firstParty.src = 'https://www.foxnews.com/static/js/l7ec1bnu8/pvh.js';
+  const sameSiteCdn = makeScript();
+  sameSiteCdn.src = 'https://static.foxnews.com/static/js/rd6yj9h4o/bk1.js';
+  const thirdPartyNormal = makeScript();
+  thirdPartyNormal.setAttribute('src', 'https://cdn.example.net/static/js/analytics/gtm.js');
+
+  assert.deepEqual(nativeSrcCalls, [
+    'https://www.foxnews.com/static/js/l7ec1bnu8/pvh.js',
+    'https://static.foxnews.com/static/js/rd6yj9h4o/bk1.js',
+  ]);
+  assert.deepEqual(nativeSetAttrCalls, [
+    ['src', 'https://cdn.example.net/static/js/analytics/gtm.js'],
+  ]);
+});

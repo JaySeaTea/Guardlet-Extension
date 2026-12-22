@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.2.2",
+  "version": "1.2.3",
   "updatedAt": "2026-12-22",
   "includeSubdomains": true,
   "loaderDefense": {
@@ -15,7 +15,10 @@
       "img-load.com",
       "error-report.com",
       "peacefulparrot.com",
-      "slickstream.com"
+      "slickstream.com",
+      "flagsflyforever.com",
+      "succeedscene.com",
+      "pubimgs.net"
     ]
   },
   "rules": [

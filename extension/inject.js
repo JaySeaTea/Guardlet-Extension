@@ -37,8 +37,18 @@
     return fn;
   };
 
-  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com"];
+  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com","flagsflyforever.com","succeedscene.com","pubimgs.net"];
   const PROBE_PATH_RE = /\/abd\/abd\.js(?:$|[?#])/i;
+  const ADMIRAL_LOADER_PATH_RE = /^\/static\/js\/(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{7,12}\/[a-z0-9]{2,5}\.js$/i;
+  const getBaseDomain = (h) => {
+    const parts = String(h || '').toLowerCase().split('.').filter(Boolean);
+    if (parts.length <= 2) return parts.join('.');
+    const tail = parts[parts.length - 1];
+    const prev = parts[parts.length - 2];
+    const isTwoPart = tail.length === 2 && /^(co|com|org|net|gov|edu|ac)$/.test(prev);
+    return parts.slice(isTwoPart ? -3 : -2).join('.');
+  };
+  const currentBaseDomain = getBaseDomain(window.location && window.location.hostname || '');
   const matchesBlockedDomain = (rawUrl) => {
     if (!rawUrl) return false;
     const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
@@ -58,8 +68,22 @@
       return false;
     }
   };
+  const matchesAdmiralLoader = (rawUrl) => {
+    if (!rawUrl) return false;
+    const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
+    try {
+      const base = window.location && window.location.href ? window.location.href : 'https://example.com/';
+      const parsed = new URL(str, base);
+      if (!ADMIRAL_LOADER_PATH_RE.test(parsed.pathname)) return false;
+      const targetBase = getBaseDomain(parsed.hostname);
+      return Boolean(targetBase) && targetBase !== currentBaseDomain;
+    } catch (_) {
+      return false;
+    }
+  };
+  const matchesBlockedScript = (rawUrl) => matchesBlockedDomain(rawUrl) || matchesAdmiralLoader(rawUrl);
   const matchesSpoofedRequest = (rawUrl) => {
-    if (matchesBlockedDomain(rawUrl)) return true;
+    if (matchesBlockedScript(rawUrl)) return true;
     if (!rawUrl) return false;
     const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
     return PROBE_PATH_RE.test(str);
@@ -83,7 +107,7 @@
     if (srcDesc && typeof srcDesc.set === 'function') {
       const nativeSetSrc = srcDesc.set;
       const wrappedSetSrc = function setSrc(value) {
-        if (matchesBlockedDomain(value)) {
+        if (matchesBlockedScript(value)) {
 
           if (blockedScripts) blockedScripts.add(this);
           try { this.onerror = null; } catch (_) {}
@@ -109,7 +133,7 @@
     const wrappedSetAttr = function setAttribute(name, value) {
       const attrName = String(name || '').toLowerCase();
       const isScript = String(this && this.tagName || '').toUpperCase() === 'SCRIPT';
-      if (isScript && attrName === 'src' && matchesBlockedDomain(value)) {
+      if (isScript && attrName === 'src' && matchesBlockedScript(value)) {
 
         if (blockedScripts) blockedScripts.add(this);
         try { this.onerror = null; } catch (_) {}
