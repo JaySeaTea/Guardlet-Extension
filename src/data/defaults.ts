@@ -8,11 +8,12 @@ export const DEFAULT_BLOCKED_LOADER_DOMAINS = [
   'img-load.com',
   'error-report.com',
   'peacefulparrot.com',
+  'slickstream.com',
 ];
 
 export const DEFAULT_CONFIG: ExtensionConfig = {
   name: 'Guardlet Pi-hole Companion',
-  version: '1.2.1',
+  version: '1.2.2',
   description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, watchdog timer guard), toolbar popup, and GitHub sync.',
   includeSubdomains: true,
   includePopup: true,

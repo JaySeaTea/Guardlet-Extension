@@ -12,7 +12,7 @@
     return fn;
   };
 
-  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com"];
+  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com"];
   const PROBE_PATH_RE = /\/abd\/abd\.js(?:$|[?#])/i;
   const matchesBlockedDomain = (rawUrl) => {
     if (!rawUrl) return false;

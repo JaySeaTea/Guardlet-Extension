@@ -92,7 +92,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.1');
+  assert.equal(parsed.version, '1.2.2');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -364,8 +364,16 @@ test('HAR regression: spoofs /abd/abd.js probe, strips Ad-Shield inline script h
   assert.equal(abdLoaded, true);
   assert.equal(nativeXhrCalls, 0);
 
-  const abdFetch = await (win.fetch as (u: string) => Promise<Response>)('https://ads.rapt-c-0.net/abd/abd.js');
+  const abdFetch = await (win.fetch as (u: unknown) => Promise<Response>)('https://ads.rapt-c-0.net/abd/abd.js');
   assert.equal(abdFetch.status, 200);
+  assert.equal(nativeFetchCalls, 0);
+
+  // 1b. Slickstream boot-loader Request fetch resolves cleanly to avoid uncaught chrome://extensions error
+  const slickReq = new Request('https://c.slickstream.com/app/3.1.27/boot-loader.js');
+  const slickFetch = await (win.fetch as (u: unknown) => Promise<Response>)(slickReq);
+  assert.equal(slickFetch.status, 200);
+  const slickBlob = await slickFetch.blob();
+  assert.equal(slickBlob.size, 0);
   assert.equal(nativeFetchCalls, 0);
 
   // 2. html-load.com / peacefulparrot.com script inline onload/onerror attributes are dropped
