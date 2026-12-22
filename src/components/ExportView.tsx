@@ -54,7 +54,7 @@ export function ExportView({ files, rules, config, onDownloadZip }: ExportViewPr
         <button
           type="button"
           onClick={onDownloadZip}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-[#0b1417] text-sm font-semibold hover:bg-accent-bright transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber text-[#141006] text-sm font-semibold hover:bg-amber-bright transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
         >
           <Download className="w-4 h-4" aria-hidden="true" />
           Download Extension (.zip)
@@ -80,7 +80,7 @@ export function ExportView({ files, rules, config, onDownloadZip }: ExportViewPr
                 onClick={() => setSelectedName(file.filename)}
                 className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-mono border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   isSelected
-                    ? 'border-accent text-ink font-semibold'
+                    ? 'border-amber text-ink font-semibold'
                     : 'border-transparent text-ink-subtle hover:text-ink'
                 }`}
               >
@@ -137,19 +137,19 @@ export function ExportView({ files, rules, config, onDownloadZip }: ExportViewPr
           <h2 className="text-base font-semibold text-ink">First-time install &amp; GitHub updates</h2>
           <ol className="mt-4 space-y-3 text-sm text-ink-muted">
             <li className="flex gap-3">
-              <span className="font-mono text-xs text-accent tabular-nums pt-0.5">01</span>
+              <span className="font-mono text-xs font-semibold text-amber tabular-nums pt-0.5">01</span>
               <span>Unzip <code className="font-mono text-xs text-ink">guardlet-extension.zip</code> once into a permanent folder (e.g. <code className="font-mono text-xs text-ink">~/Extensions/guardlet-extension</code>).</span>
             </li>
             <li className="flex gap-3">
-              <span className="font-mono text-xs text-accent tabular-nums pt-0.5">02</span>
+              <span className="font-mono text-xs font-semibold text-amber tabular-nums pt-0.5">02</span>
               <span>Open <code className="font-mono text-xs text-ink">chrome://extensions</code>, enable <strong className="text-ink">Developer mode</strong>, and click <strong className="text-ink">Load unpacked</strong>.</span>
             </li>
             <li className="flex gap-3">
-              <span className="font-mono text-xs text-accent tabular-nums pt-0.5">03</span>
-              <span>Push that folder to GitHub using the commands in <strong className="text-ink">Popup &amp; Sync</strong> (or inside <code className="font-mono text-xs text-ink">README.md</code>).</span>
+              <span className="font-mono text-xs font-semibold text-amber tabular-nums pt-0.5">03</span>
+              <span>Push that folder to GitHub using the commands in <strong className="text-ink">Popup &amp; Icons</strong> (or inside <code className="font-mono text-xs text-ink">README.md</code>).</span>
             </li>
             <li className="flex gap-3">
-              <span className="font-mono text-xs text-accent tabular-nums pt-0.5">04</span>
+              <span className="font-mono text-xs font-semibold text-amber tabular-nums pt-0.5">04</span>
               <span>For future updates, run <code className="font-mono text-xs text-ink">git pull</code> (or <code className="font-mono text-xs text-ink">./sync.sh</code> / <code className="font-mono text-xs text-ink">.\sync.ps1</code>) and click <strong className="text-ink">Reload</strong> on Guardlet in <code className="font-mono text-xs text-ink">chrome://extensions</code>.</span>
             </li>
           </ol>

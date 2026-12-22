@@ -92,7 +92,7 @@ export function TestSuiteView({
           <button
             type="button"
             onClick={onRunAll}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-[#0b1417] text-xs font-semibold hover:bg-accent-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber text-[#141006] text-xs font-semibold hover:bg-amber-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
           >
             <Play className="w-3.5 h-3.5" aria-hidden="true" />
             Run all tests
@@ -126,7 +126,7 @@ export function TestSuiteView({
             <button
               type="button"
               onClick={onEnableBackupRules}
-              className="px-3.5 py-2 text-xs font-medium text-accent border border-accent-line bg-accent-surface rounded-lg hover:bg-[#20363b] transition-colors whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 text-xs font-semibold text-amber border border-amber-line bg-amber-surface rounded-lg hover:bg-[#352912] transition-colors whitespace-nowrap shrink-0"
             >
               Enable optional backup rules
             </button>
@@ -386,7 +386,7 @@ export function TestSuiteView({
               </button>
               <button
                 type="submit"
-                className="ml-auto px-3 py-1.5 text-xs font-semibold text-[#0b1417] bg-accent rounded-lg hover:bg-accent-bright whitespace-nowrap shrink-0"
+                className="ml-auto px-3 py-1.5 text-xs font-semibold text-[#141006] bg-amber rounded-lg hover:bg-amber-bright whitespace-nowrap shrink-0"
               >
                 Test prompt
               </button>

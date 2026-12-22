@@ -165,7 +165,7 @@ export function RulesView({
               setShowForm((prev) => !prev);
               setFormError(null);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-accent text-[#0b1417] text-xs font-semibold hover:bg-accent-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber text-[#141006] text-xs font-semibold hover:bg-amber-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             {showForm ? 'Close form' : 'Add rule'}
@@ -346,7 +346,7 @@ export function RulesView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-[#0b1417] bg-accent rounded-lg hover:bg-accent-bright"
+              className="px-4 py-2 text-xs font-semibold text-[#141006] bg-amber rounded-lg hover:bg-amber-bright"
             >
               Save rule
             </button>
@@ -546,7 +546,7 @@ export function RulesView({
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-ink flex items-center gap-2">
-              <Shield className="w-4 h-4 text-accent" aria-hidden="true" />
+              <Shield className="w-4 h-4 text-amber" aria-hidden="true" />
               Proactive anti-loop defenses
             </h2>
             <p className="mt-1 text-xs text-ink-muted max-w-2xl leading-relaxed">
@@ -590,7 +590,7 @@ export function RulesView({
                   },
                 })
               }
-              className="mt-0.5 h-4 w-4 accent-[#7cc4ca] rounded shrink-0"
+              className="mt-0.5 h-4 w-4 accent-[#86c7a3] rounded shrink-0"
             />
           </label>
 
@@ -613,7 +613,7 @@ export function RulesView({
                   },
                 })
               }
-              className="mt-0.5 h-4 w-4 accent-[#7cc4ca] rounded shrink-0"
+              className="mt-0.5 h-4 w-4 accent-[#86c7a3] rounded shrink-0"
             />
           </label>
 
@@ -636,7 +636,7 @@ export function RulesView({
                   },
                 })
               }
-              className="mt-0.5 h-4 w-4 accent-[#7cc4ca] rounded shrink-0"
+              className="mt-0.5 h-4 w-4 accent-[#86c7a3] rounded shrink-0"
             />
           </label>
         </div>
@@ -660,7 +660,7 @@ export function RulesView({
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-accent bg-accent-surface border border-accent-line rounded-lg hover:bg-[#20363b] whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-amber bg-amber-surface border border-amber-line rounded-lg hover:bg-[#352912] whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 Add domain
@@ -721,7 +721,7 @@ export function RulesView({
                 type="checkbox"
                 checked={config.includeSubdomains}
                 onChange={(e) => onUpdateConfig({ ...config, includeSubdomains: e.target.checked })}
-                className="mt-1 h-4 w-4 accent-[#7cc4ca] rounded"
+                className="mt-1 h-4 w-4 accent-[#86c7a3] rounded"
               />
             </label>
             <label className="flex items-start justify-between gap-4 pt-3 cursor-pointer">
@@ -735,7 +735,7 @@ export function RulesView({
                 type="checkbox"
                 checked={config.includePopup}
                 onChange={(e) => onUpdateConfig({ ...config, includePopup: e.target.checked })}
-                className="mt-1 h-4 w-4 accent-[#7cc4ca] rounded"
+                className="mt-1 h-4 w-4 accent-[#86c7a3] rounded"
               />
             </label>
             <label className="flex items-start justify-between gap-4 pt-3 cursor-pointer">
@@ -749,7 +749,7 @@ export function RulesView({
                 type="checkbox"
                 checked={config.maskToString}
                 onChange={(e) => onUpdateConfig({ ...config, maskToString: e.target.checked })}
-                className="mt-1 h-4 w-4 accent-[#7cc4ca] rounded"
+                className="mt-1 h-4 w-4 accent-[#86c7a3] rounded"
               />
             </label>
             <label className="flex items-start justify-between gap-4 pt-3 cursor-pointer">
@@ -763,7 +763,7 @@ export function RulesView({
                 type="checkbox"
                 checked={config.silentFallbackLog}
                 onChange={(e) => onUpdateConfig({ ...config, silentFallbackLog: e.target.checked })}
-                className="mt-1 h-4 w-4 accent-[#7cc4ca] rounded"
+                className="mt-1 h-4 w-4 accent-[#86c7a3] rounded"
               />
             </label>
           </div>

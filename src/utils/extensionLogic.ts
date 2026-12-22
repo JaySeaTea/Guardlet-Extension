@@ -752,8 +752,11 @@ export function buildPopupCss(): string {
     `  --accent: #7cc4ca;`,
     `  --accent-hover: #9fd6da;`,
     `  --accent-bg: #192b2f;`,
+    `  --amber: #f0b949;`,
+    `  --amber-hover: #f7cf73;`,
+    `  --amber-bg: #292010;`,
     `  --ok: #86c7a3;`,
-    `  --warn: #dec07c;`,
+    `  --warn: #f0b949;`,
     `  --err: #e08b8b;`,
     `}`,
     `* { box-sizing: border-box; margin: 0; padding: 0; }`,
@@ -768,16 +771,16 @@ export function buildPopupCss(): string {
     `.shell { padding: 14px; display: flex; flex-direction: column; gap: 12px; }`,
     `.head { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid var(--line); }`,
     `.brand { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }`,
-    `.meta { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); }`,
+    `.meta { font-family: ui-monospace, monospace; font-size: 11px; color: var(--amber); }`,
     `.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }`,
     `.section { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }`,
     `.section-row { display: flex; justify-content: space-between; align-items: center; }`,
     `.label { font-size: 11px; font-weight: 500; color: var(--muted); }`,
-    `.count { font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent); }`,
+    `.count { font-family: ui-monospace, monospace; font-size: 11px; color: var(--amber); }`,
     `.host { margin-top: 3px; font-family: ui-monospace, monospace; font-size: 13px; font-weight: 600; color: var(--ink); word-break: break-all; }`,
     `.status { margin-top: 4px; font-size: 12px; color: var(--muted); }`,
     `.status.ok { color: var(--ok); }`,
-    `.status.warn { color: var(--warn); }`,
+    `.status.warn { color: var(--warn); font-weight: 500; }`,
     `.status.err { color: var(--err); }`,
     `.actions { margin-top: 10px; display: flex; gap: 8px; }`,
     `button {`,
@@ -785,8 +788,8 @@ export function buildPopupCss(): string {
     `  padding: 7px 12px; transition: background 140ms ease, border-color 140ms ease;`,
     `}`,
     `button:disabled { opacity: 0.45; cursor: not-allowed; }`,
-    `.btn-primary { flex: 1; background: var(--accent); color: #0b1417; border: 1px solid var(--accent); }`,
-    `.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }`,
+    `.btn-primary { flex: 1; background: var(--amber); color: #141006; border: 1px solid var(--amber); }`,
+    `.btn-primary:hover:not(:disabled) { background: var(--amber-hover); border-color: var(--amber-hover); }`,
     `.btn-ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }`,
     `.btn-ghost:hover:not(:disabled) { background: var(--elevated); }`,
     `.list { list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }`,
@@ -1015,8 +1018,20 @@ export function minifyScript(source: string): string {
     .trim();
 }
 
-export function buildManifestJson(rules: ScriptletRule[], config: ExtensionConfig): string {
+export function buildManifestJson(
+  rules: ScriptletRule[],
+  config: ExtensionConfig,
+  options?: { includeIcons?: boolean }
+): string {
   const matchPatterns = getMatchPatterns(rules, config.includeSubdomains);
+  const iconPaths = options?.includeIcons
+    ? {
+        '16': 'icons/icon16.png',
+        '32': 'icons/icon32.png',
+        '48': 'icons/icon48.png',
+        '128': 'icons/icon128.png',
+      }
+    : undefined;
   const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: config.name,
@@ -1024,10 +1039,15 @@ export function buildManifestJson(rules: ScriptletRule[], config: ExtensionConfi
     description: config.description,
   };
 
+  if (iconPaths) {
+    manifest.icons = iconPaths;
+  }
+
   if (config.includePopup) {
     manifest.action = {
       default_title: 'Guardlet — Add domain',
       default_popup: 'popup.html',
+      ...(iconPaths ? { default_icon: iconPaths } : {}),
     };
     manifest.permissions = ['activeTab', 'scripting', 'storage'];
     manifest.optional_host_permissions = ['https://*/*'];
@@ -1207,7 +1227,7 @@ export function buildGeneratedFiles(
         content: popupCss,
         bytes: utf8ByteLength(popupCss),
         gzipEstimateBytes: estimateGzipBytes(popupCss),
-        summary: 'Native dark theme styling with frosted cyan highlights.',
+        summary: 'Native dark theme styling with muted sage and warm amber highlights.',
         inZip: true,
       },
       {

@@ -14,7 +14,7 @@
   --color-ink-muted: #9ba6b2;
   --color-ink-subtle: #768390;
 
-  /* Muted luminous highlights (bright, not vibrant/neon) */
+  /* Muted sage & seafoam highlights (calm, protected, active) */
   --color-accent: #7cc4ca;
   --color-accent-bright: #9fd6da;
   --color-accent-surface: #192b2f;
@@ -24,9 +24,15 @@
   --color-ok-surface: #172721;
   --color-ok-line: #2e4d40;
 
-  --color-warn: #dec07c;
-  --color-warn-surface: #282216;
-  --color-warn-line: #4d4026;
+  /* Warm amber / gold highlights (high-intent actions, important items) */
+  --color-amber: #f0b949;
+  --color-amber-bright: #f7cf73;
+  --color-amber-surface: #292010;
+  --color-amber-line: #614b1f;
+
+  --color-warn: #f0b949;
+  --color-warn-surface: #292010;
+  --color-warn-line: #614b1f;
 
   --color-err: #e08b8b;
   --color-err-surface: #291a1c;

@@ -17,6 +17,8 @@ import {
   normalizeDomain,
   validateGitHubConfig,
 } from '../utils/extensionLogic';
+import { getIconDataUrl } from '../utils/iconConcepts';
+import { IconStudio } from './IconStudio';
 
 interface PopupSyncViewProps {
   rules: ScriptletRule[];
@@ -90,9 +92,9 @@ export function PopupSyncView({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Toolbar Popup &amp; Repo Updates</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">Popup, Toolbar Icons &amp; Repo Updates</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Preview the one-click Chrome toolbar popup for adding domains on the fly, and keep your unpacked extension updated via <code className="font-mono text-xs text-ink">git pull</code> and Reload.
+            Pick a custom toolbar icon, preview the one-click Chrome popup, and keep your unpacked extension updated via <code className="font-mono text-xs text-ink">git pull</code> and Reload.
           </p>
         </div>
 
@@ -101,11 +103,16 @@ export function PopupSyncView({
             type="checkbox"
             checked={config.includePopup}
             onChange={(e) => onUpdateConfig({ ...config, includePopup: e.target.checked })}
-            className="h-4 w-4 accent-[#7cc4ca] rounded"
+            className="h-4 w-4 accent-[#f0b949] rounded"
           />
           Include toolbar popup in extension
         </label>
       </div>
+
+      <IconStudio
+        selectedIcon={config.toolbarIcon ?? 'amber-ward'}
+        onSelectIcon={(toolbarIcon) => onUpdateConfig({ ...config, toolbarIcon })}
+      />
 
       {!config.includePopup && (
         <div className="bg-warn-surface border border-warn-line rounded-xl p-4 text-xs text-warn flex items-center gap-2.5">
@@ -168,9 +175,18 @@ export function PopupSyncView({
 
           {/* Realistic Chrome MV3 Toolbar Popup Mock */}
           <div className="mx-auto w-full max-w-[320px] bg-canvas border border-line-strong rounded-xl p-3.5 space-y-3 shadow-lg shadow-black/40">
-            <div className="flex items-baseline justify-between pb-2.5 border-b border-line">
-              <span className="text-sm font-semibold tracking-tight text-ink">Guardlet</span>
-              <span className="text-[11px] font-mono text-ink-subtle">v{config.version}</span>
+            <div className="flex items-center justify-between pb-2.5 border-b border-line">
+              <span className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-ink">
+                <img
+                  src={getIconDataUrl(config.toolbarIcon ?? 'amber-ward')}
+                  alt=""
+                  width={18}
+                  height={18}
+                  className="w-[18px] h-[18px] rounded shrink-0"
+                />
+                Guardlet
+              </span>
+              <span className="text-[11px] font-mono text-amber">v{config.version}</span>
             </div>
 
             <div className="bg-surface border border-line rounded-lg p-3 space-y-2">
@@ -180,7 +196,7 @@ export function PopupSyncView({
               </p>
               <p
                 className={`text-xs ${
-                  isAlreadyCovered ? 'text-ok' : normalizedSimHost ? 'text-warn' : 'text-ink-subtle'
+                  isAlreadyCovered ? 'text-ok' : normalizedSimHost ? 'text-amber font-medium' : 'text-ink-subtle'
                 }`}
               >
                 {!normalizedSimHost
@@ -200,7 +216,7 @@ export function PopupSyncView({
                 className={`w-full py-2 px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                   isAlreadyCovered
                     ? 'bg-surface-elevated border border-line-strong text-ink hover:border-err-line hover:text-err'
-                    : 'bg-accent text-[#0b1417] hover:bg-accent-bright'
+                    : 'bg-amber text-[#141006] hover:bg-amber-bright'
                 }`}
               >
                 {isAlreadyCovered
@@ -227,7 +243,7 @@ export function PopupSyncView({
             <div className="pt-2 border-t border-line space-y-1.5">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-ink-muted font-medium">Added via popup</span>
-                <span className="font-mono text-accent tabular-nums">{popupAddedRules.length}</span>
+                <span className="font-mono text-amber tabular-nums">{popupAddedRules.length}</span>
               </div>
               {popupAddedRules.length === 0 ? (
                 <p className="text-[11px] text-ink-subtle py-1">No popup-added domains yet</p>

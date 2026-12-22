@@ -33,6 +33,8 @@ export interface LoaderDefenseConfig {
   blockedLoaderDomains: string[];
 }
 
+export type IconConceptId = 'amber-ward' | 'gatehouse' | 'muted-prompt' | 'signal-ring';
+
 export interface ExtensionConfig {
   name: string;
   version: string;
@@ -41,6 +43,7 @@ export interface ExtensionConfig {
   includePopup: boolean;
   maskToString: boolean;
   silentFallbackLog: boolean;
+  toolbarIcon?: IconConceptId;
   loaderDefense: LoaderDefenseConfig;
   github: GitHubSyncConfig;
 }

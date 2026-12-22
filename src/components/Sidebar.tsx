@@ -1,4 +1,6 @@
 import { Shield, SlidersHorizontal, PanelTop, FlaskConical, PackageCheck, X } from 'lucide-react';
+import type { IconConceptId } from '../types/extension';
+import { getIconDataUrl } from '../utils/iconConcepts';
 
 export type NavSection = 'overview' | 'rules' | 'popup' | 'tests' | 'export';
 
@@ -9,6 +11,7 @@ interface SidebarProps {
   hostCount: number;
   bundleBytes: number;
   includePopup: boolean;
+  selectedIcon: IconConceptId;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -21,7 +24,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'overview', label: 'Overview', description: 'Diagnosis & architecture', icon: Shield },
   { id: 'rules', label: 'Rules', description: 'Scriptlets & Pi-hole regex', icon: SlidersHorizontal },
-  { id: 'popup', label: 'Popup & Sync', description: 'Toolbar menu & GitHub', icon: PanelTop },
+  { id: 'popup', label: 'Popup & Icons', description: 'Toolbar menu, icons & sync', icon: PanelTop },
   { id: 'tests', label: 'Test Suite', description: 'Sandbox & benchmark', icon: FlaskConical },
   { id: 'export', label: 'Export Extension', description: 'MV3 files & ZIP', icon: PackageCheck },
 ];
@@ -33,6 +36,7 @@ export function Sidebar({
   hostCount,
   bundleBytes,
   includePopup,
+  selectedIcon,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -41,21 +45,30 @@ export function Sidebar({
     onCloseMobile();
   };
 
+  const iconUrl = getIconDataUrl(selectedIcon);
+
   const navContent = (
     <div className="flex h-full flex-col bg-surface border-r border-line">
       <div className="flex items-center justify-between h-16 px-5 border-b border-line">
         <button
           type="button"
           onClick={() => handleSelect('overview')}
-          className="text-left text-lg font-semibold tracking-tight text-ink whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+          className="flex items-center gap-2.5 text-left text-lg font-semibold tracking-tight text-ink whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber rounded"
         >
-          Guardlet
+          <img
+            src={iconUrl}
+            alt=""
+            width={26}
+            height={26}
+            className="w-[26px] h-[26px] rounded-md shrink-0"
+          />
+          <span>Guardlet</span>
         </button>
         <button
           type="button"
           onClick={onCloseMobile}
           aria-label="Close navigation menu"
-          className="lg:hidden p-2 -mr-2 text-ink-muted hover:text-ink rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="lg:hidden p-2 -mr-2 text-ink-muted hover:text-ink rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
         >
           <X className="w-5 h-5" />
         </button>
@@ -71,14 +84,14 @@ export function Sidebar({
               type="button"
               onClick={() => handleSelect(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber ${
                 isActive
-                  ? 'bg-accent-surface text-accent font-semibold border border-accent-line'
+                  ? 'bg-ok-surface text-ok font-semibold border border-ok-line'
                   : 'text-ink-muted hover:bg-surface-elevated hover:text-ink font-medium border border-transparent'
               }`}
             >
               <Icon
-                className={`w-4 h-4 shrink-0 ${isActive ? 'text-accent' : 'text-ink-subtle'}`}
+                className={`w-4 h-4 shrink-0 ${isActive ? 'text-amber' : 'text-ink-subtle'}`}
                 aria-hidden="true"
               />
               <span className="min-w-0 flex-1">
@@ -99,7 +112,7 @@ export function Sidebar({
         <dl className="space-y-1.5 tabular-nums">
           <div className="flex items-center justify-between gap-2">
             <dt className="text-ink-subtle">Runtime size</dt>
-            <dd className="font-mono font-medium text-ink">{(bundleBytes / 1024).toFixed(2)} KB</dd>
+            <dd className="font-mono font-medium text-amber">{(bundleBytes / 1024).toFixed(2)} KB</dd>
           </div>
           <div className="flex items-center justify-between gap-2">
             <dt className="text-ink-subtle">Active rules</dt>

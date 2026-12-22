@@ -1,6 +1,6 @@
 export interface ZipEntryInput {
   filename: string;
-  content: string;
+  content: string | Uint8Array;
 }
 
 const CRC_TABLE = (() => {
@@ -44,7 +44,8 @@ function writeUint32(view: DataView, offset: number, value: number) {
 export function createZipBytes(entries: ZipEntryInput[]): Uint8Array {
   const prepared = entries.map((entry) => {
     const nameBytes = encodeUtf8(entry.filename);
-    const dataBytes = encodeUtf8(entry.content);
+    const dataBytes =
+      typeof entry.content === 'string' ? encodeUtf8(entry.content) : entry.content;
     return {
       nameBytes,
       dataBytes,

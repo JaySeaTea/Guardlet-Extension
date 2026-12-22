@@ -22,6 +22,7 @@ export const DEFAULT_CONFIG: ExtensionConfig = {
   includePopup: true,
   maskToString: true,
   silentFallbackLog: false,
+  toolbarIcon: 'amber-ward',
   loaderDefense: {
     spoofFetchAndXhr: true,
     defuseScriptOnerror: true,

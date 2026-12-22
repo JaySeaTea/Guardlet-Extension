@@ -125,10 +125,11 @@ test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with a
   assert.equal(setTimeoutFn(() => 'normal', 16), 42);
 });
 
-test('generated popup.css uses native dark surfaces and muted frosted highlight', () => {
+test('generated popup.css uses native dark surfaces and warm amber highlight', () => {
   const css = buildPopupCss();
   assert.match(css, /#0e1116/i);
-  assert.match(css, /#7cc4ca/i);
+  assert.match(css, /#86c7a3/i);
+  assert.match(css, /#f0b949/i);
 });
 
 test('default rules pass core confirm/passthrough/isolation/idempotency and all 3 anti-loop tests', async () => {
@@ -519,3 +520,33 @@ test('Fox News / Admiral regression: inject-dynamic.js intercepts known and rota
     ['src', 'https://cdn.example.net/static/js/analytics/gtm.js'],
   ]);
 });
+
+test('toolbar icon concepts generate valid sage/amber SVGs and wire cleanly into manifest.json', async () => {
+  const { ICON_CONCEPTS, getIconSvg } = await import('./iconConcepts');
+  assert.equal(ICON_CONCEPTS.length, 4);
+  for (const concept of ICON_CONCEPTS) {
+    const svg = getIconSvg(concept.id, 128);
+    assert.match(svg, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    assert.match(svg, /#86c7a3/i);
+    assert.match(svg, /#f0b949/i);
+    assert.match(svg, /<\/svg>/);
+  }
+
+  const manifestWithIcons = JSON.parse(
+    buildManifestJson(INITIAL_RULES, DEFAULT_CONFIG, { includeIcons: true })
+  );
+  assert.equal(manifestWithIcons.icons['16'], 'icons/icon16.png');
+  assert.equal(manifestWithIcons.icons['128'], 'icons/icon128.png');
+  assert.equal(manifestWithIcons.action.default_icon['32'], 'icons/icon32.png');
+
+  const manifestDefault = JSON.parse(buildManifestJson(INITIAL_RULES, DEFAULT_CONFIG));
+  assert.equal(manifestDefault.icons, undefined);
+  assert.equal(manifestDefault.action.default_icon, undefined);
+
+  const binZip = createZipBytes([
+    { filename: 'manifest.json', content: JSON.stringify(manifestWithIcons) },
+    { filename: 'icons/icon16.png', content: new Uint8Array([137, 80, 78, 71]) },
+  ]);
+  assert.ok(binZip.length > 50);
+});
+

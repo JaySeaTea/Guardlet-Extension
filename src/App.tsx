@@ -7,9 +7,10 @@ import type {
   ScriptletRule,
   TestCaseResult,
 } from './types/extension';
-import { buildGeneratedFiles, getUniqueHosts, normalizeDomain } from './utils/extensionLogic';
+import { buildGeneratedFiles, buildManifestJson, getUniqueHosts, normalizeDomain } from './utils/extensionLogic';
+import { ICON_SIZES, getIconDataUrl, renderIconPngBytes } from './utils/iconConcepts';
 import { runAllTestCases, runOverheadBenchmark } from './utils/scriptletRunner';
-import { triggerZipDownload } from './utils/zip';
+import { triggerZipDownload, type ZipEntryInput } from './utils/zip';
 import { Sidebar, type NavSection } from './components/Sidebar';
 import { OverviewView } from './components/OverviewView';
 import { RulesView } from './components/RulesView';
@@ -23,7 +24,7 @@ const STORAGE_CONFIG_KEY = 'guardlet_config_v2';
 const SECTION_TITLES: Record<NavSection, string> = {
   overview: 'Overview',
   rules: 'Rules',
-  popup: 'Popup & Sync',
+  popup: 'Popup & Icons',
   tests: 'Test Suite',
   export: 'Export Extension',
 };
@@ -92,6 +93,23 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [config]);
+
+  const selectedIcon = config.toolbarIcon ?? 'amber-ward';
+
+  useEffect(() => {
+    try {
+      let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.type = 'image/svg+xml';
+      link.href = getIconDataUrl(selectedIcon);
+    } catch {
+      // Ignore favicon update failures
+    }
+  }, [selectedIcon]);
 
   const generatedFiles = useMemo(() => buildGeneratedFiles(rules, config), [rules, config]);
   const activeRuleCount = useMemo(() => rules.filter((r) => r.enabled).length, [rules]);
@@ -167,11 +185,29 @@ export default function App() {
     void runAllTestCases(nextRules, config, TEST_CASES).then(setTestResults);
   };
 
-  const handleDownloadZip = () => {
-    const entries = generatedFiles
+  const handleDownloadZip = async () => {
+    const baseEntries: ZipEntryInput[] = generatedFiles
       .filter((f) => f.inZip)
-      .map((f) => ({ filename: f.filename, content: f.content }));
-    triggerZipDownload(entries, 'guardlet-extension.zip');
+      .map((f) => ({
+        filename: f.filename,
+        content: f.content,
+      }));
+    try {
+      const iconEntries: ZipEntryInput[] = await Promise.all(
+        ICON_SIZES.map(async (size) => ({
+          filename: `icons/icon${size}.png`,
+          content: await renderIconPngBytes(selectedIcon, size),
+        }))
+      );
+      const patchedEntries = baseEntries.map((entry) =>
+        entry.filename === 'manifest.json'
+          ? { filename: entry.filename, content: buildManifestJson(rules, config, { includeIcons: true }) }
+          : entry
+      );
+      triggerZipDownload([...patchedEntries, ...iconEntries], 'guardlet-extension.zip');
+    } catch {
+      triggerZipDownload(baseEntries, 'guardlet-extension.zip');
+    }
   };
 
   return (
@@ -183,6 +219,7 @@ export default function App() {
         hostCount={hostCount}
         bundleBytes={extensionBundleBytes}
         includePopup={config.includePopup}
+        selectedIcon={selectedIcon}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -194,7 +231,7 @@ export default function App() {
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-ink-muted hover:text-ink rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="lg:hidden p-2 -ml-2 text-ink-muted hover:text-ink rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -215,15 +252,15 @@ export default function App() {
                 handleRunTests();
                 setActiveSection('tests');
               }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line-strong bg-surface-elevated text-xs font-medium text-ink hover:border-accent-line hover:text-accent transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line-strong bg-surface-elevated text-xs font-medium text-ink hover:border-ok-line hover:text-ok transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
             >
               <FlaskConical className="w-3.5 h-3.5" aria-hidden="true" />
               Run Tests
             </button>
             <button
               type="button"
-              onClick={handleDownloadZip}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent text-[#0b1417] text-xs font-semibold hover:bg-accent-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={() => { void handleDownloadZip(); }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber text-[#141006] text-xs font-semibold hover:bg-amber-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Download .zip
@@ -238,9 +275,10 @@ export default function App() {
               config={config}
               files={generatedFiles}
               lastTestResults={testResults}
+              selectedIcon={selectedIcon}
               onNavigate={setActiveSection}
               onRunTests={handleRunTests}
-              onDownloadZip={handleDownloadZip}
+              onDownloadZip={() => { void handleDownloadZip(); }}
             />
           )}
 
@@ -281,7 +319,7 @@ export default function App() {
               files={generatedFiles}
               rules={rules}
               config={config}
-              onDownloadZip={handleDownloadZip}
+              onDownloadZip={() => { void handleDownloadZip(); }}
             />
           )}
         </main>

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ArrowRight, Download, FlaskConical, ShieldCheck, AlertTriangle, PanelTop } from 'lucide-react';
-import type { ExtensionConfig, GeneratedFile, ScriptletRule, TestCaseResult } from '../types/extension';
+import type { ExtensionConfig, GeneratedFile, IconConceptId, ScriptletRule, TestCaseResult } from '../types/extension';
 import { getUniqueHosts } from '../utils/extensionLogic';
+import { ICON_CONCEPTS, getIconConcept, getIconDataUrl } from '../utils/iconConcepts';
 import type { NavSection } from './Sidebar';
 
 interface OverviewViewProps {
@@ -9,6 +10,7 @@ interface OverviewViewProps {
   config: ExtensionConfig;
   files: GeneratedFile[];
   lastTestResults: TestCaseResult[] | null;
+  selectedIcon: IconConceptId;
   onNavigate: (section: NavSection) => void;
   onRunTests: () => void;
   onDownloadZip: () => void;
@@ -19,6 +21,7 @@ export function OverviewView({
   config,
   files,
   lastTestResults,
+  selectedIcon,
   onNavigate,
   onRunTests,
   onDownloadZip,
@@ -37,7 +40,7 @@ export function OverviewView({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
         <section className="xl:col-span-7 bg-surface border border-line rounded-xl p-6 sm:p-8 flex flex-col justify-between">
           <div>
-            <p className="text-xs font-medium text-accent">
+            <p className="text-xs font-medium text-amber">
               Pi-hole companion · Manifest V3 · Zero background worker
             </p>
             <h1 className="mt-2.5 text-2xl sm:text-3xl font-semibold tracking-tight text-ink [text-wrap:balance]">
@@ -52,7 +55,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={onDownloadZip}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-[#0b1417] text-sm font-semibold hover:bg-accent-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber text-[#141006] text-sm font-semibold hover:bg-amber-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
               Download Extension (.zip)
@@ -60,10 +63,10 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onNavigate('popup')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-line-strong bg-surface-elevated text-ink text-sm font-medium hover:border-accent-line hover:text-accent transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-line-strong bg-surface-elevated text-ink text-sm font-medium hover:border-ok-line hover:text-ok transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
             >
-              <PanelTop className="w-4 h-4 text-accent" aria-hidden="true" />
-              Popup &amp; GitHub Sync
+              <PanelTop className="w-4 h-4 text-ok" aria-hidden="true" />
+              Popup &amp; Icons
             </button>
             <button
               type="button"
@@ -71,7 +74,7 @@ export function OverviewView({
                 onRunTests();
                 onNavigate('tests');
               }}
-              className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-accent hover:text-accent-bright whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+              className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-ok hover:text-accent-bright whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber rounded"
             >
               <FlaskConical className="w-4 h-4" aria-hidden="true" />
               Run tests
@@ -116,7 +119,7 @@ export function OverviewView({
       <section aria-label="Measured extension budget" className="grid grid-cols-2 lg:grid-cols-4 border border-line rounded-xl bg-surface divide-y lg:divide-y-0 lg:divide-x divide-line">
         <div className="p-5">
           <p className="text-xs text-ink-subtle">Total package size</p>
-          <p className="mt-1.5 text-2xl font-semibold text-ink font-mono tabular-nums">
+          <p className="mt-1.5 text-2xl font-semibold text-amber font-mono tabular-nums">
             {(extensionBytes / 1024).toFixed(2)} KB
           </p>
           <p className="mt-1 text-xs text-ink-subtle tabular-nums">
@@ -154,26 +157,66 @@ export function OverviewView({
         </div>
       </section>
 
+      <section className="bg-surface border border-line rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-amber">New toolbar icon drafts</p>
+          <p className="text-sm font-semibold text-ink">
+            Four custom icons to replace Chrome’s gray “G”
+          </p>
+          <p className="text-xs text-ink-muted">
+            Currently selected: <strong className="text-ink">{getIconConcept(selectedIcon).name}</strong> · Preview all four on light and dark Chrome toolbars.
+          </p>
+        </div>
+        <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-2">
+            {ICON_CONCEPTS.map((concept) => {
+              const isSelected = concept.id === selectedIcon;
+              return (
+                <img
+                  key={concept.id}
+                  src={getIconDataUrl(concept.id)}
+                  alt={concept.name}
+                  title={concept.name}
+                  width={36}
+                  height={36}
+                  className={`w-9 h-9 rounded-lg border transition-colors ${
+                    isSelected ? 'border-amber ring-1 ring-amber/50' : 'border-line opacity-80'
+                  }`}
+                />
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('popup')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-amber-line bg-amber-surface text-xs font-semibold text-amber hover:bg-[#352912] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber"
+          >
+            Choose icon
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-surface border border-line rounded-xl p-6">
           <h2 className="text-base font-semibold text-ink">How the popup &amp; GitHub sync stay worker-free</h2>
           <ol className="mt-4 space-y-4 text-sm text-ink-muted">
             <li className="flex gap-3">
-              <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">01</span>
+              <span className="font-mono text-xs font-semibold text-amber tabular-nums pt-0.5">01</span>
               <div>
                 <p className="font-medium text-ink">On-demand toolbar popup (0 MB RAM idle)</p>
                 <p className="mt-0.5">Clicking the icon opens <code className="font-mono text-xs text-ink">popup.html</code> only for that moment. One click on <strong>Add domain</strong> asks Chrome for permission on that single host and saves it via <code className="font-mono text-xs text-ink">registerContentScripts()</code>.</p>
               </div>
             </li>
             <li className="flex gap-3">
-              <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">02</span>
+              <span className="font-mono text-xs font-semibold text-amber tabular-nums pt-0.5">02</span>
               <div>
                 <p className="font-medium text-ink">Local repo updates without a new ZIP</p>
                 <p className="mt-0.5">Point your local extension folder at GitHub once. Run <code className="font-mono text-xs text-ink">git pull</code> (or <code className="font-mono text-xs text-ink">./sync.sh</code> / <code className="font-mono text-xs text-ink">.\sync.ps1</code>) and click <strong>Reload</strong> in <code className="font-mono text-xs text-ink">chrome://extensions</code>.</p>
               </div>
             </li>
             <li className="flex gap-3">
-              <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">03</span>
+              <span className="font-mono text-xs font-semibold text-amber tabular-nums pt-0.5">03</span>
               <div>
                 <p className="font-medium text-ink">No background service worker needed</p>
                 <p className="mt-0.5">MV3 service workers cannot alter page JS <code className="font-mono text-xs text-ink">onerror</code> handlers or spoof response bodies. Proactive <code className="font-mono text-xs text-ink">MAIN</code>-world scriptlets stop the cascade directly while Pi-hole keeps DNS blocking fast across your network.</p>
@@ -190,7 +233,7 @@ export function OverviewView({
                 <tr className="border-b border-line text-xs text-ink-subtle">
                   <th className="py-2 pr-4 font-medium">Property</th>
                   <th className="py-2 px-3 font-medium">Full blocker</th>
-                  <th className="py-2 pl-3 font-medium text-accent">Guardlet MV3</th>
+                  <th className="py-2 pl-3 font-semibold text-amber">Guardlet MV3</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line/60 text-ink-muted">
