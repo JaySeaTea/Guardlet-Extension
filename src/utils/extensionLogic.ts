@@ -184,9 +184,18 @@ function serializeRuleEntry(rule: ScriptletRule) {
 
 export function buildRulesJson(rules: ScriptletRule[], config: ExtensionConfig): string {
   const payload = {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    version: config.version,
     updatedAt: new Date().toISOString().slice(0, 10),
     includeSubdomains: config.includeSubdomains,
+    loaderDefense: {
+      spoofFetchAndXhr: config.loaderDefense.spoofFetchAndXhr,
+      defuseScriptOnerror: config.loaderDefense.defuseScriptOnerror,
+      guardWatchdogTimers: config.loaderDefense.guardWatchdogTimers,
+      blockedLoaderDomains: Array.from(
+        new Set(config.loaderDefense.blockedLoaderDomains.map(normalizeDomain).filter(Boolean))
+      ),
+    },
     rules: rules.map((r) => ({
       id: r.id,
       label: r.label,
@@ -205,12 +214,241 @@ export function buildRulesJson(rules: ScriptletRule[], config: ExtensionConfig):
   return `${JSON.stringify(payload, null, 2)}\n`;
 }
 
+function buildLoaderDefenseSnippet(
+  config: ExtensionConfig,
+  options: { useLog: boolean; useMask: boolean }
+): string[] {
+  const defense = config.loaderDefense;
+  const blockedDomains = Array.from(
+    new Set((defense?.blockedLoaderDomains ?? []).map(normalizeDomain).filter(Boolean))
+  );
+  const anyActive =
+    defense &&
+    blockedDomains.length > 0 &&
+    (defense.spoofFetchAndXhr || defense.defuseScriptOnerror || defense.guardWatchdogTimers);
+
+  if (!anyActive) return [];
+
+  const lines: string[] = [
+    `  const BLOCKED_DOMAINS = ${JSON.stringify(blockedDomains)};`,
+    `  const matchesBlockedDomain = (rawUrl) => {`,
+    `    if (!rawUrl) return false;`,
+    `    const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);`,
+    `    try {`,
+    `      const base = window.location && window.location.href ? window.location.href : 'https://example.com/';`,
+    `      const hostName = new URL(str, base).hostname.toLowerCase();`,
+    `      for (let i = 0; i < BLOCKED_DOMAINS.length; i += 1) {`,
+    `        const d = BLOCKED_DOMAINS[i];`,
+    `        if (hostName === d || hostName.endsWith('.' + d)) return true;`,
+    `      }`,
+    `      return false;`,
+    `    } catch (_) {`,
+    `      const lower = str.toLowerCase();`,
+    `      for (let i = 0; i < BLOCKED_DOMAINS.length; i += 1) {`,
+    `        if (lower.indexOf(BLOCKED_DOMAINS[i]) !== -1) return true;`,
+    `      }`,
+    `      return false;`,
+    `    }`,
+    `  };`,
+    ``,
+  ];
+
+  if (defense.defuseScriptOnerror) {
+    lines.push(
+      `  const triggerSyntheticLoad = (el) => {`,
+      `    Promise.resolve().then(() => {`,
+      `      const Evt = window.Event || (typeof Event === 'function' ? Event : null);`,
+      `      if (el && typeof el.dispatchEvent === 'function' && Evt) {`,
+      `        el.dispatchEvent(new Evt('load'));`,
+      `      } else if (el && typeof el.onload === 'function') {`,
+      `        el.onload({ type: 'load', target: el });`,
+      `      }`,
+      `    });`,
+      `  };`,
+      ``,
+      `  if (window.HTMLScriptElement && window.HTMLScriptElement.prototype) {`,
+      `    const srcDesc = Object.getOwnPropertyDescriptor(window.HTMLScriptElement.prototype, 'src');`,
+      `    if (srcDesc && typeof srcDesc.set === 'function') {`,
+      `      const nativeSetSrc = srcDesc.set;`,
+      `      const wrappedSetSrc = function setSrc(value) {`,
+      `        if (matchesBlockedDomain(value)) {`,
+      options.useLog ? `          log('script-src', 'spoofed load -> ' + String(value));` : '',
+      `          try { this.onerror = null; } catch (_) {}`,
+      `          triggerSyntheticLoad(this);`,
+      `          return value;`,
+      `        }`,
+      `        return Reflect.apply(nativeSetSrc, this, arguments);`,
+      `      };`,
+      options.useMask ? `      maskNative(wrappedSetSrc, nativeSetSrc);` : '',
+      `      try {`,
+      `        Object.defineProperty(window.HTMLScriptElement.prototype, 'src', {`,
+      `          get: srcDesc.get,`,
+      `          set: wrappedSetSrc,`,
+      `          enumerable: srcDesc.enumerable,`,
+      `          configurable: true,`,
+      `        });`,
+      `      } catch (_) {}`,
+      `    }`,
+      `  }`,
+      ``,
+      `  if (window.Element && window.Element.prototype && typeof window.Element.prototype.setAttribute === 'function') {`,
+      `    const nativeSetAttr = window.Element.prototype.setAttribute;`,
+      `    const wrappedSetAttr = function setAttribute(name, value) {`,
+      `      if (String(name || '').toLowerCase() === 'src' && String(this && this.tagName || '').toUpperCase() === 'SCRIPT' && matchesBlockedDomain(value)) {`,
+      options.useLog ? `        log('script-attr', 'spoofed load -> ' + String(value));` : '',
+      `        try { this.onerror = null; } catch (_) {}`,
+      `        triggerSyntheticLoad(this);`,
+      `        return;`,
+      `      }`,
+      `      return Reflect.apply(nativeSetAttr, this, arguments);`,
+      `    };`,
+      options.useMask ? `    maskNative(wrappedSetAttr, nativeSetAttr);` : '',
+      `    try {`,
+      `      Object.defineProperty(window.Element.prototype, 'setAttribute', {`,
+      `        value: wrappedSetAttr,`,
+      `        writable: true,`,
+      `        configurable: true,`,
+      `      });`,
+      `    } catch (_) {}`,
+      `  }`,
+      ``
+    );
+  }
+
+  if (defense.spoofFetchAndXhr) {
+    lines.push(
+      `  const makeOkResponse = () => {`,
+      `    const Res = window.Response || (typeof Response === 'function' ? Response : null);`,
+      `    if (Res) {`,
+      `      return new Res('', {`,
+      `        status: 200,`,
+      `        statusText: 'OK',`,
+      `        headers: { 'Content-Type': 'application/javascript' },`,
+      `      });`,
+      `    }`,
+      `    return {`,
+      `      ok: true,`,
+      `      status: 200,`,
+      `      statusText: 'OK',`,
+      `      headers: { get: () => 'application/javascript' },`,
+      `      text: () => Promise.resolve(''),`,
+      `      json: () => Promise.resolve({}),`,
+      `      clone() { return this; },`,
+      `    };`,
+      `  };`,
+      ``,
+      `  if (typeof window.fetch === 'function') {`,
+      `    const nativeFetch = window.fetch;`,
+      `    const wrappedFetch = function fetch(input) {`,
+      `      if (matchesBlockedDomain(input)) {`,
+      options.useLog ? `        log('fetch', 'spoofed 200 -> ' + String(input && input.url ? input.url : input));` : '',
+      `        return Promise.resolve(makeOkResponse());`,
+      `      }`,
+      `      return Reflect.apply(nativeFetch, this, arguments);`,
+      `    };`,
+      options.useMask ? `    maskNative(wrappedFetch, nativeFetch);` : '',
+      `    try {`,
+      `      Object.defineProperty(window, 'fetch', {`,
+      `        value: wrappedFetch,`,
+      `        writable: true,`,
+      `        configurable: true,`,
+      `      });`,
+      `    } catch (_) {}`,
+      `  }`,
+      ``,
+      `  if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {`,
+      `    const xhrProto = window.XMLHttpRequest.prototype;`,
+      `    const blockedXhr = new WeakMap();`,
+      `    if (typeof xhrProto.open === 'function' && typeof xhrProto.send === 'function') {`,
+      `      const nativeOpen = xhrProto.open;`,
+      `      const nativeSend = xhrProto.send;`,
+      `      const wrappedOpen = function open(method, url) {`,
+      `        if (matchesBlockedDomain(url)) {`,
+      `          blockedXhr.set(this, String(url));`,
+      `        } else {`,
+      `          blockedXhr.delete(this);`,
+      `        }`,
+      `        return Reflect.apply(nativeOpen, this, arguments);`,
+      `      };`,
+      `      const wrappedSend = function send() {`,
+      `        if (blockedXhr.has(this)) {`,
+      options.useLog ? `          log('xhr', 'spoofed 200 -> ' + blockedXhr.get(this));` : '',
+      `          const xhr = this;`,
+      `          try {`,
+      `            Object.defineProperty(xhr, 'readyState', { value: 4, configurable: true });`,
+      `            Object.defineProperty(xhr, 'status', { value: 200, configurable: true });`,
+      `            Object.defineProperty(xhr, 'statusText', { value: 'OK', configurable: true });`,
+      `            Object.defineProperty(xhr, 'response', { value: '', configurable: true });`,
+      `            Object.defineProperty(xhr, 'responseText', { value: '', configurable: true });`,
+      `          } catch (_) {}`,
+      `          Promise.resolve().then(() => {`,
+      `            const Evt = window.Event || (typeof Event === 'function' ? Event : null);`,
+      `            const emit = (type, prop) => {`,
+      `              if (typeof xhr.dispatchEvent === 'function' && Evt) {`,
+      `                xhr.dispatchEvent(new Evt(type));`,
+      `              } else if (typeof xhr[prop] === 'function') {`,
+      `                xhr[prop]({ type, target: xhr });`,
+      `              }`,
+      `            };`,
+      `            emit('readystatechange', 'onreadystatechange');`,
+      `            emit('load', 'onload');`,
+      `            emit('loadend', 'onloadend');`,
+      `          });`,
+      `          return;`,
+      `        }`,
+      `        return Reflect.apply(nativeSend, this, arguments);`,
+      `      };`,
+      options.useMask ? `      maskNative(wrappedOpen, nativeOpen);` : '',
+      options.useMask ? `      maskNative(wrappedSend, nativeSend);` : '',
+      `      try {`,
+      `        Object.defineProperty(xhrProto, 'open', { value: wrappedOpen, writable: true, configurable: true });`,
+      `        Object.defineProperty(xhrProto, 'send', { value: wrappedSend, writable: true, configurable: true });`,
+      `      } catch (_) {}`,
+      `    }`,
+      `  }`,
+      ``
+    );
+  }
+
+  if (defense.guardWatchdogTimers) {
+    lines.push(
+      `  const WATCHDOG_RE = /(negotiate_fail|content-loader|html-load|css-load|img-load|error-report|addLightScripts|allow ads)/i;`,
+      `  const guardTimer = (name) => {`,
+      `    const nativeFn = window[name];`,
+      `    if (typeof nativeFn !== 'function') return;`,
+      `    const wrapped = function timerGuard(handler) {`,
+      `      const src = typeof handler === 'function' || typeof handler === 'string' ? String(handler) : '';`,
+      `      if (src && WATCHDOG_RE.test(src)) {`,
+      options.useLog ? `        log(name, 'dropped watchdog timer');` : '',
+      `        return 0;`,
+      `      }`,
+      `      return Reflect.apply(nativeFn, this, arguments);`,
+      `    };`,
+      options.useMask ? `    maskNative(wrapped, nativeFn);` : '',
+      `    try {`,
+      `      Object.defineProperty(window, name, { value: wrapped, writable: true, configurable: true });`,
+      `    } catch (_) {}`,
+      `  };`,
+      `  guardTimer('setTimeout');`,
+      `  guardTimer('setInterval');`,
+      ``
+    );
+  }
+
+  return lines;
+}
+
 export function buildInjectScript(rules: ScriptletRule[], config: ExtensionConfig): string {
   const activeRules = rules.filter((r) => r.enabled && !validateRulePattern(r));
   const serialized = activeRules.map(serializeRuleEntry);
   const hasConfirm = activeRules.some((r) => r.kind === 'confirm');
   const hasAlert = activeRules.some((r) => r.kind === 'alert');
   const hasFlag = activeRules.some((r) => r.kind === 'globalFlag');
+  const loaderSnippet = buildLoaderDefenseSnippet(config, {
+    useLog: config.silentFallbackLog,
+    useMask: config.maskToString,
+  });
+  const hasLoader = loaderSnippet.length > 0;
 
   const lines: string[] = [
     `(() => {`,
@@ -244,7 +482,7 @@ export function buildInjectScript(rules: ScriptletRule[], config: ExtensionConfi
     );
   }
 
-  if (config.maskToString && (hasConfirm || hasAlert)) {
+  if (config.maskToString && (hasConfirm || hasAlert || hasLoader)) {
     lines.push(
       `  const maskNative = (fn, orig) => {`,
       `    try {`,
@@ -258,6 +496,10 @@ export function buildInjectScript(rules: ScriptletRule[], config: ExtensionConfi
       `  };`,
       ``
     );
+  }
+
+  if (hasLoader) {
+    lines.push(...loaderSnippet);
   }
 
   if (hasFlag) {
@@ -350,37 +592,69 @@ export function buildInjectScript(rules: ScriptletRule[], config: ExtensionConfi
 }
 
 export function buildInjectDynamicScript(config: ExtensionConfig): string {
-  const lines = [
+  const loaderSnippet = buildLoaderDefenseSnippet(config, {
+    useLog: config.silentFallbackLog,
+    useMask: config.maskToString,
+  });
+
+  const lines: string[] = [
     `(() => {`,
     `  'use strict';`,
     `  const GUARD = Symbol.for('__guardlet_mv3_v1__');`,
     `  if (window[GUARD]) return;`,
     `  Object.defineProperty(window, GUARD, { value: true, configurable: false });`,
     ``,
+  ];
+
+  if (config.silentFallbackLog) {
+    lines.push(
+      `  const log = (kind, detail) => {`,
+      `    try { console.info('[Guardlet]', kind, detail); } catch (_) {}`,
+      `  };`,
+      ``
+    );
+  }
+
+  if (config.maskToString) {
+    lines.push(
+      `  const maskNative = (fn, orig) => {`,
+      `    try {`,
+      `      const s = Function.prototype.toString.call(orig);`,
+      `      Object.defineProperty(fn, 'toString', { value: () => s, configurable: true });`,
+      `    } catch (_) {}`,
+      `    return fn;`,
+      `  };`,
+      ``
+    );
+  }
+
+  if (loaderSnippet.length > 0) {
+    lines.push(...loaderSnippet);
+  }
+
+  lines.push(
     `  const PATTERN = /(allow ads|disable.{0,20}ad\\s*block|pause.{0,20}ad\\s*block|turn off.{0,20}ad\\s*block|ad\\s*blocker\\s*detected)/i;`,
     `  if (typeof window.confirm === 'function') {`,
     `    const nativeConfirm = window.confirm;`,
     `    const wrapped = function confirm(message) {`,
     `      const text = String(message == null ? '' : message);`,
     `      if (PATTERN.test(text)) {`,
-    config.silentFallbackLog ? `        try { console.info('[Guardlet]', 'dynamic confirm suppressed'); } catch (_) {}` : '',
+    config.silentFallbackLog ? `        log('confirm', 'dynamic confirm suppressed');` : '',
     `        return false;`,
     `      }`,
     `      return Reflect.apply(nativeConfirm, this, arguments);`,
     `    };`,
-    config.maskToString
-      ? `    try { const s = Function.prototype.toString.call(nativeConfirm); Object.defineProperty(wrapped, 'toString', { value: () => s, configurable: true }); } catch (_) {}`
-      : '',
+    config.maskToString ? `    maskNative(wrapped, nativeConfirm);` : '',
     `    Object.defineProperty(window, 'confirm', { value: wrapped, writable: true, configurable: true });`,
     `  }`,
     `})();`,
-    ``,
-  ];
+    ``
+  );
+
   return lines.filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n');
 }
 
 export function buildPopupHtml(config: ExtensionConfig): string {
-  const rawUrl = config.github.autoIncludeRepoUrlInPopup ? buildGitHubRawUrl(config.github) : '';
   return [
     `<!doctype html>`,
     `<html lang="en">`,
@@ -412,15 +686,6 @@ export function buildPopupHtml(config: ExtensionConfig): string {
     `        <span id="dynamic-count" class="count">0</span>`,
     `      </div>`,
     `      <ul id="domain-list" class="list"></ul>`,
-    `    </section>`,
-    ``,
-    `    <section class="section">`,
-    `      <label for="sync-url" class="label">GitHub raw rules.json URL</label>`,
-    `      <input id="sync-url" class="input" type="url" placeholder="https://raw.githubusercontent.com/user/repo/main/rules.json" value="${rawUrl}" />`,
-    `      <div class="actions">`,
-    `        <button id="sync-github" class="btn-secondary" type="button">Sync from GitHub</button>`,
-    `      </div>`,
-    `      <p id="sync-status" class="hint">Pulls updates without reloading a ZIP.</p>`,
     `    </section>`,
     `  </main>`,
     `  <script src="popup.js"></script>`,
@@ -478,16 +743,9 @@ export function buildPopupCss(): string {
     `button:disabled { opacity: 0.45; cursor: not-allowed; }`,
     `.btn-primary { flex: 1; background: var(--accent); color: #0b1417; border: 1px solid var(--accent); }`,
     `.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }`,
-    `.btn-secondary { flex: 1; background: var(--accent-bg); color: var(--accent); border: 1px solid #34565d; }`,
-    `.btn-secondary:hover:not(:disabled) { background: #21373c; }`,
     `.btn-ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }`,
     `.btn-ghost:hover:not(:disabled) { background: var(--elevated); }`,
-    `.input {`,
-    `  width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);`,
-    `  background: var(--elevated); color: var(--ink); font-family: ui-monospace, monospace; font-size: 11px;`,
-    `}`,
-    `.input:focus { outline: none; border-color: var(--accent); }`,
-    `.list { list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 112px; overflow-y: auto; }`,
+    `.list { list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }`,
     `.list li {`,
     `  display: flex; align-items: center; justify-content: space-between; gap: 8px;`,
     `  padding: 5px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px;`,
@@ -495,25 +753,19 @@ export function buildPopupCss(): string {
     `}`,
     `.remove-btn { padding: 2px 6px; font-size: 11px; background: transparent; color: var(--muted); border: 1px solid transparent; }`,
     `.remove-btn:hover { color: var(--err); border-color: #513235; }`,
-    `.hint { font-size: 11px; color: var(--muted); }`,
-    `.hint.ok { color: var(--ok); }`,
-    `.hint.err { color: var(--err); }`,
     ``,
   ].join('\n');
 }
 
 export function buildPopupJs(rules: ScriptletRule[], config: ExtensionConfig): string {
   const staticHosts = getUniqueHosts(rules);
-  const defaultRawUrl = config.github.autoIncludeRepoUrlInPopup ? buildGitHubRawUrl(config.github) : '';
 
   return [
     `(() => {`,
     `  'use strict';`,
     `  const STATIC_HOSTS = ${JSON.stringify(staticHosts)};`,
     `  const SUBDOMAINS = ${JSON.stringify(config.includeSubdomains)};`,
-    `  const DEFAULT_SYNC_URL = ${JSON.stringify(defaultRawUrl)};`,
     `  const STORAGE_KEY = 'guardlet_dynamic_hosts';`,
-    `  const SYNC_URL_KEY = 'guardlet_sync_url';`,
     `  const SCRIPT_PREFIX = 'guardlet-dyn-';`,
     ``,
     `  const hostEl = document.getElementById('current-host');`,
@@ -522,9 +774,6 @@ export function buildPopupJs(rules: ScriptletRule[], config: ExtensionConfig): s
     `  const reloadBtn = document.getElementById('reload-tab');`,
     `  const countEl = document.getElementById('dynamic-count');`,
     `  const listEl = document.getElementById('domain-list');`,
-    `  const syncInput = document.getElementById('sync-url');`,
-    `  const syncBtn = document.getElementById('sync-github');`,
-    `  const syncStatusEl = document.getElementById('sync-status');`,
     ``,
     `  let activeTabId = null;`,
     `  let activeHost = '';`,
@@ -643,50 +892,9 @@ export function buildPopupJs(rules: ScriptletRule[], config: ExtensionConfig): s
     `    window.close();`,
     `  });`,
     ``,
-    `  syncBtn.addEventListener('click', async () => {`,
-    `    const url = syncInput.value.trim();`,
-    `    if (!url.startsWith('https://')) {`,
-    `      syncStatusEl.textContent = 'Enter a valid https:// raw GitHub URL.';`,
-    `      syncStatusEl.className = 'hint err';`,
-    `      return;`,
-    `    }`,
-    `    await chrome.storage.local.set({ [SYNC_URL_KEY]: url });`,
-    `    syncStatusEl.textContent = 'Fetching rules.json…';`,
-    `    syncStatusEl.className = 'hint';`,
-    `    try {`,
-    `      const res = await fetch(url, { cache: 'no-store' });`,
-    `      if (!res.ok) throw new Error('HTTP ' + res.status);`,
-    `      const data = await res.json();`,
-    `      const remoteHosts = (Array.isArray(data.rules) ? data.rules : [])`,
-    `        .filter((r) => r && r.enabled !== false && r.hostPattern)`,
-    `        .map((r) => normalizeHost(r.hostPattern))`,
-    `        .filter((h) => h && !isCoveredBy(h, STATIC_HOSTS));`,
-    `      const origins = Array.from(new Set(remoteHosts.flatMap(patternsFor)));`,
-    `      if (origins.length > 0) {`,
-    `        const granted = await chrome.permissions.request({ origins });`,
-    `        if (!granted) {`,
-    `          syncStatusEl.textContent = 'Site permission declined; sync stopped.';`,
-    `          syncStatusEl.className = 'hint err';`,
-    `          return;`,
-    `        }`,
-    `      }`,
-    `      for (const oldHost of dynamicHosts) {`,
-    `        if (!remoteHosts.includes(oldHost)) await unregisterHost(oldHost);`,
-    `      }`,
-    `      for (const host of remoteHosts) await registerHost(host);`,
-    `      await saveDynamicHosts(remoteHosts);`,
-    `      syncStatusEl.textContent = 'Synced ' + remoteHosts.length + ' dynamic domain(s) from GitHub.';`,
-    `      syncStatusEl.className = 'hint ok';`,
-    `    } catch (err) {`,
-    `      syncStatusEl.textContent = 'Sync failed: ' + (err && err.message ? err.message : 'network error');`,
-    `      syncStatusEl.className = 'hint err';`,
-    `    }`,
-    `  });`,
-    ``,
     `  async function init() {`,
-    `    const stored = await chrome.storage.local.get([STORAGE_KEY, SYNC_URL_KEY]);`,
+    `    const stored = await chrome.storage.local.get([STORAGE_KEY]);`,
     `    dynamicHosts = Array.isArray(stored[STORAGE_KEY]) ? stored[STORAGE_KEY] : [];`,
-    `    syncInput.value = stored[SYNC_URL_KEY] || DEFAULT_SYNC_URL;`,
     `    try {`,
     `      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });`,
     `      if (tab && tab.url && tab.url.startsWith('https://')) {`,
@@ -758,7 +966,7 @@ export function minifyScript(source: string): string {
     .filter((line) => line.length > 0)
     .join(' ')
     .replace(/\s*([{}();,=?:])\s*/g, '$1')
-    .replace(/\b(const|let|var|return|new|typeof|for|if|of|function)\b(?=[^\s])/g, '$1 ')
+    .replace(/\b(const|let|var|return|new|typeof|for|if|else|in|of|function|instanceof)\b(?=[^\s({])/g, '$1 ')
     .replace(/;\s*}/g, '}')
     .trim();
 }
@@ -774,7 +982,7 @@ export function buildManifestJson(rules: ScriptletRule[], config: ExtensionConfi
 
   if (config.includePopup) {
     manifest.action = {
-      default_title: 'Guardlet — Add domain or sync rules',
+      default_title: 'Guardlet — Add domain',
       default_popup: 'popup.html',
     };
     manifest.permissions = ['activeTab', 'scripting', 'storage'];
@@ -820,7 +1028,6 @@ export function buildReadme(rules: ScriptletRule[], config: ExtensionConfig): st
     new Set(rules.filter((r) => r.enabled && r.piholeRegex?.trim()).map((r) => r.piholeRegex!.trim()))
   );
   const repoUrl = buildGitHubRepoUrl(config.github) || 'https://github.com/<your-user>/guardlet-extension';
-  const rawUrl = buildGitHubRawUrl(config.github) || 'https://raw.githubusercontent.com/<your-user>/guardlet-extension/main/rules.json';
   const branch = config.github.branch.trim() || 'main';
 
   return [
@@ -830,23 +1037,35 @@ export function buildReadme(rules: ScriptletRule[], config: ExtensionConfig): st
     'It injects a small `MAIN`-world scriptlet strictly on your chosen domains at `document_start`, with **zero background service worker**.',
     '',
     '## Included features',
-    '- No background service worker (`background` field omitted)',
+    '- No background service worker (`background` field omitted — MV3 service workers cannot intercept JS `onerror` cascades or spoof response bodies anyway)',
     '- No `<all_urls>` permission requested at install time',
+    '- Proactive `MAIN`-world anti-Ad-Shield layers at `document_start`:',
+    '  - Defuses `<script src>` / `setAttribute("src", ...)` for blocked loader domains with a synthetic `load` event (stops `onerror` cascades before `ERR_CONNECTION_REFUSED` occurs)',
+    '  - Spoofs `fetch()` and `XMLHttpRequest` calls to blocked loader/telemetry domains (e.g. `error-report.com` `negotiate_fail`) with HTTP `200 OK`',
+    '  - Neutralizes `setTimeout`/`setInterval` watchdog retry timers referencing anti-adblock markers while letting normal timers run',
+    '  - Keeps `window.confirm()` / `window.alert()` suppression as a final safety net',
     config.includePopup
       ? '- On-demand toolbar popup (`popup.html`) with one-click **Add domain** using `activeTab`, `scripting`, and optional per-host permissions'
       : '- Pure static content-script build (zero declared permissions)',
-    '- Canonical `rules.json` file for GitHub-based syncing without re-downloading ZIP files',
+    '- Canonical `rules.json` file tracked in Git alongside the extension files',
     `- Built-in static domains: ${hosts.length > 0 ? hosts.join(', ') : '(add a host rule first)'}`,
     '',
     '## First-time install in Chrome, Edge, or Brave',
-    '1. Unzip this folder to a permanent directory (for example `~/Extensions/guardlet-extension`).',
+    '1. Get the extension folder on your computer using **one** of the two GitHub setup options below.',
     '2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).',
     '3. Enable **Developer mode** in the top-right corner.',
-    '4. Click **Load unpacked** and select the folder.',
+    '4. Click **Load unpacked** and select this folder (for example `<your-repo>/extension/` if cloned from a project repo, or the unzipped folder root).',
     '',
-    '## Sync with GitHub (never download a ZIP again)',
-    '1. Create an empty GitHub repository named `guardlet-extension`.',
-    '2. Initialize this folder once:',
+    '## Initialize & sync with GitHub (never download a ZIP again)',
+    '### Option 1: Your repo already exists on GitHub (recommended — use `git clone`)',
+    'Use this if you synced this project to GitHub first and your local computer does not have the files yet:',
+    '```bash',
+    `git clone ${repoUrl}.git`,
+    '```',
+    'No `git init`, `git add`, `git commit`, or `git push` is needed. Point Chrome **Load unpacked** at the cloned `extension/` folder.',
+    '',
+    '### Option 2: Starting from a downloaded ZIP into an empty GitHub repo',
+    'Use this only if you unzipped the extension locally first and created a brand-new empty repository on GitHub:',
     '```bash',
     'git init',
     'git add .',
@@ -855,9 +1074,9 @@ export function buildReadme(rules: ScriptletRule[], config: ExtensionConfig): st
     `git remote add origin ${repoUrl}.git`,
     `git push -u origin ${branch}`,
     '```',
-    '3. Whenever you update `rules.json` or scripts on GitHub:',
-    '   - **Option A (local repo sync):** run `./sync.sh` (macOS/Linux) or `.\\sync.ps1` (Windows), then click Reload in `chrome://extensions`.',
-    `   - **Option B (popup raw sync):** click the Guardlet toolbar icon and click **Sync from GitHub** pointing to \`${rawUrl}\`.`,
+    '',
+    '### Updating later',
+    '- Run `./sync.sh` (macOS/Linux) or `.\\sync.ps1` (Windows) — both run `git pull --ff-only` — then click **Reload** on Guardlet in `chrome://extensions`.',
     '',
     '## Companion Pi-hole Regex Deny Rules',
     piholeRules.length > 0
@@ -899,7 +1118,7 @@ export function buildGeneratedFiles(
       content: injectContent,
       bytes: utf8ByteLength(injectContent),
       gzipEstimateBytes: estimateGzipBytes(injectContent),
-      summary: 'Static document_start scriptlet with idempotency guard and Reflect.apply passthrough.',
+      summary: 'Document_start MAIN-world scriptlet with Ad-Shield anti-loop defenses, idempotency guard, and Reflect.apply passthrough.',
       inZip: true,
     },
     {
@@ -908,7 +1127,7 @@ export function buildGeneratedFiles(
       content: rulesJsonContent,
       bytes: utf8ByteLength(rulesJsonContent),
       gzipEstimateBytes: estimateGzipBytes(rulesJsonContent),
-      summary: 'Canonical rule list synced with GitHub (raw URL and local git pull).',
+      summary: 'Canonical rule & anti-loop defense config synced with GitHub (raw URL and local git pull).',
       inZip: true,
     },
   ];
@@ -926,7 +1145,7 @@ export function buildGeneratedFiles(
         content: dynamicContent,
         bytes: utf8ByteLength(dynamicContent),
         gzipEstimateBytes: estimateGzipBytes(dynamicContent),
-        summary: 'Tiny MAIN-world script registered per domain when you click Add domain in the popup.',
+        summary: 'Self-contained MAIN-world script (with anti-loop defenses) registered per domain via the toolbar popup.',
         inZip: true,
       },
       {
@@ -953,7 +1172,7 @@ export function buildGeneratedFiles(
         content: popupJs,
         bytes: utf8ByteLength(popupJs),
         gzipEstimateBytes: estimateGzipBytes(popupJs),
-        summary: 'Handles one-click Add/Remove domain permissions, dynamic registration, and GitHub raw sync.',
+        summary: 'Handles one-click Add/Remove domain permissions and dynamic script registration.',
         inZip: true,
       }
     );

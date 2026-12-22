@@ -37,6 +37,194 @@
     return fn;
   };
 
+  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","css-load.com","img-load.com","error-report.com"];
+  const matchesBlockedDomain = (rawUrl) => {
+    if (!rawUrl) return false;
+    const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
+    try {
+      const base = window.location && window.location.href ? window.location.href : 'https://example.com/';
+      const hostName = new URL(str, base).hostname.toLowerCase();
+      for (let i = 0; i < BLOCKED_DOMAINS.length; i += 1) {
+        const d = BLOCKED_DOMAINS[i];
+        if (hostName === d || hostName.endsWith('.' + d)) return true;
+      }
+      return false;
+    } catch (_) {
+      const lower = str.toLowerCase();
+      for (let i = 0; i < BLOCKED_DOMAINS.length; i += 1) {
+        if (lower.indexOf(BLOCKED_DOMAINS[i]) !== -1) return true;
+      }
+      return false;
+    }
+  };
+
+  const triggerSyntheticLoad = (el) => {
+    Promise.resolve().then(() => {
+      const Evt = window.Event || (typeof Event === 'function' ? Event : null);
+      if (el && typeof el.dispatchEvent === 'function' && Evt) {
+        el.dispatchEvent(new Evt('load'));
+      } else if (el && typeof el.onload === 'function') {
+        el.onload({ type: 'load', target: el });
+      }
+    });
+  };
+
+  if (window.HTMLScriptElement && window.HTMLScriptElement.prototype) {
+    const srcDesc = Object.getOwnPropertyDescriptor(window.HTMLScriptElement.prototype, 'src');
+    if (srcDesc && typeof srcDesc.set === 'function') {
+      const nativeSetSrc = srcDesc.set;
+      const wrappedSetSrc = function setSrc(value) {
+        if (matchesBlockedDomain(value)) {
+
+          try { this.onerror = null; } catch (_) {}
+          triggerSyntheticLoad(this);
+          return value;
+        }
+        return Reflect.apply(nativeSetSrc, this, arguments);
+      };
+      maskNative(wrappedSetSrc, nativeSetSrc);
+      try {
+        Object.defineProperty(window.HTMLScriptElement.prototype, 'src', {
+          get: srcDesc.get,
+          set: wrappedSetSrc,
+          enumerable: srcDesc.enumerable,
+          configurable: true,
+        });
+      } catch (_) {}
+    }
+  }
+
+  if (window.Element && window.Element.prototype && typeof window.Element.prototype.setAttribute === 'function') {
+    const nativeSetAttr = window.Element.prototype.setAttribute;
+    const wrappedSetAttr = function setAttribute(name, value) {
+      if (String(name || '').toLowerCase() === 'src' && String(this && this.tagName || '').toUpperCase() === 'SCRIPT' && matchesBlockedDomain(value)) {
+
+        try { this.onerror = null; } catch (_) {}
+        triggerSyntheticLoad(this);
+        return;
+      }
+      return Reflect.apply(nativeSetAttr, this, arguments);
+    };
+    maskNative(wrappedSetAttr, nativeSetAttr);
+    try {
+      Object.defineProperty(window.Element.prototype, 'setAttribute', {
+        value: wrappedSetAttr,
+        writable: true,
+        configurable: true,
+      });
+    } catch (_) {}
+  }
+
+  const makeOkResponse = () => {
+    const Res = window.Response || (typeof Response === 'function' ? Response : null);
+    if (Res) {
+      return new Res('', {
+        status: 200,
+        statusText: 'OK',
+        headers: { 'Content-Type': 'application/javascript' },
+      });
+    }
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { get: () => 'application/javascript' },
+      text: () => Promise.resolve(''),
+      json: () => Promise.resolve({}),
+      clone() { return this; },
+    };
+  };
+
+  if (typeof window.fetch === 'function') {
+    const nativeFetch = window.fetch;
+    const wrappedFetch = function fetch(input) {
+      if (matchesBlockedDomain(input)) {
+
+        return Promise.resolve(makeOkResponse());
+      }
+      return Reflect.apply(nativeFetch, this, arguments);
+    };
+    maskNative(wrappedFetch, nativeFetch);
+    try {
+      Object.defineProperty(window, 'fetch', {
+        value: wrappedFetch,
+        writable: true,
+        configurable: true,
+      });
+    } catch (_) {}
+  }
+
+  if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+    const xhrProto = window.XMLHttpRequest.prototype;
+    const blockedXhr = new WeakMap();
+    if (typeof xhrProto.open === 'function' && typeof xhrProto.send === 'function') {
+      const nativeOpen = xhrProto.open;
+      const nativeSend = xhrProto.send;
+      const wrappedOpen = function open(method, url) {
+        if (matchesBlockedDomain(url)) {
+          blockedXhr.set(this, String(url));
+        } else {
+          blockedXhr.delete(this);
+        }
+        return Reflect.apply(nativeOpen, this, arguments);
+      };
+      const wrappedSend = function send() {
+        if (blockedXhr.has(this)) {
+
+          const xhr = this;
+          try {
+            Object.defineProperty(xhr, 'readyState', { value: 4, configurable: true });
+            Object.defineProperty(xhr, 'status', { value: 200, configurable: true });
+            Object.defineProperty(xhr, 'statusText', { value: 'OK', configurable: true });
+            Object.defineProperty(xhr, 'response', { value: '', configurable: true });
+            Object.defineProperty(xhr, 'responseText', { value: '', configurable: true });
+          } catch (_) {}
+          Promise.resolve().then(() => {
+            const Evt = window.Event || (typeof Event === 'function' ? Event : null);
+            const emit = (type, prop) => {
+              if (typeof xhr.dispatchEvent === 'function' && Evt) {
+                xhr.dispatchEvent(new Evt(type));
+              } else if (typeof xhr[prop] === 'function') {
+                xhr[prop]({ type, target: xhr });
+              }
+            };
+            emit('readystatechange', 'onreadystatechange');
+            emit('load', 'onload');
+            emit('loadend', 'onloadend');
+          });
+          return;
+        }
+        return Reflect.apply(nativeSend, this, arguments);
+      };
+      maskNative(wrappedOpen, nativeOpen);
+      maskNative(wrappedSend, nativeSend);
+      try {
+        Object.defineProperty(xhrProto, 'open', { value: wrappedOpen, writable: true, configurable: true });
+        Object.defineProperty(xhrProto, 'send', { value: wrappedSend, writable: true, configurable: true });
+      } catch (_) {}
+    }
+  }
+
+  const WATCHDOG_RE = /(negotiate_fail|content-loader|html-load|css-load|img-load|error-report|addLightScripts|allow ads)/i;
+  const guardTimer = (name) => {
+    const nativeFn = window[name];
+    if (typeof nativeFn !== 'function') return;
+    const wrapped = function timerGuard(handler) {
+      const src = typeof handler === 'function' || typeof handler === 'string' ? String(handler) : '';
+      if (src && WATCHDOG_RE.test(src)) {
+
+        return 0;
+      }
+      return Reflect.apply(nativeFn, this, arguments);
+    };
+    maskNative(wrapped, nativeFn);
+    try {
+      Object.defineProperty(window, name, { value: wrapped, writable: true, configurable: true });
+    } catch (_) {}
+  };
+  guardTimer('setTimeout');
+  guardTimer('setInterval');
+
   const matchesMessage = (rule, message) => {
     const text = String(message == null ? '' : message);
     return rule.re ? rule.re.test(text) : text.toLowerCase().indexOf(rule.needle) !== -1;

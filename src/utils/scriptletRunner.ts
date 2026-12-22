@@ -8,10 +8,27 @@ import type {
 } from '../types/extension';
 import { buildInjectScript, matchHost, validateRulePattern } from './extensionLogic';
 
+interface MockScriptElement {
+  tagName: string;
+  src: string;
+  onerror: ((evt: unknown) => void) | null;
+  onload: ((evt: unknown) => void) | null;
+  setAttribute: (name: string, value: string) => void;
+  dispatchEvent: (evt: { type: string }) => boolean;
+}
+
 interface MockWindow {
-  location: { hostname: string };
+  location: { hostname: string; href: string };
   confirm: (message?: unknown) => boolean;
   alert: (message?: unknown) => void;
+  fetch: (input: unknown, init?: unknown) => Promise<Response | { ok: boolean; status: number; statusText: string }>;
+  XMLHttpRequest: new () => Record<string, unknown>;
+  HTMLScriptElement: { prototype: Record<string, unknown> };
+  Element: { prototype: Record<string, unknown> };
+  Event: new (type: string) => { type: string };
+  Response: typeof Response;
+  setTimeout: (fn: unknown, ms?: number) => number;
+  setInterval: (fn: unknown, ms?: number) => number;
   [key: string]: unknown;
 }
 
@@ -19,7 +36,12 @@ interface SandboxOutcome {
   window: MockWindow;
   nativeConfirmCalls: number;
   nativeAlertCalls: number;
+  nativeFetchCalls: number;
+  nativeScriptSrcCalls: number;
+  nativeXhrSendCalls: number;
+  scheduledTimers: Array<() => void>;
   injected: boolean;
+  createMockScript: () => MockScriptElement;
 }
 
 function createSandboxWindow(hostname: string, defaultConfirmReturn = true): SandboxOutcome {
@@ -27,7 +49,12 @@ function createSandboxWindow(hostname: string, defaultConfirmReturn = true): San
     window: null as unknown as MockWindow,
     nativeConfirmCalls: 0,
     nativeAlertCalls: 0,
+    nativeFetchCalls: 0,
+    nativeScriptSrcCalls: 0,
+    nativeXhrSendCalls: 0,
+    scheduledTimers: [],
     injected: false,
+    createMockScript: () => null as unknown as MockScriptElement,
   };
 
   const nativeConfirm = function confirm(_message?: unknown): boolean {
@@ -39,10 +66,97 @@ function createSandboxWindow(hostname: string, defaultConfirmReturn = true): San
     outcome.nativeAlertCalls += 1;
   };
 
+  const nativeFetch = function fetch(_input: unknown): Promise<{ ok: boolean; status: number; statusText: string }> {
+    outcome.nativeFetchCalls += 1;
+    return Promise.reject(new TypeError('Failed to fetch (ERR_CONNECTION_REFUSED)'));
+  };
+
+  function MockEvent(this: { type: string }, type: string) {
+    this.type = type;
+  }
+
+  function MockElement(this: Record<string, unknown>) {
+    this.tagName = 'SCRIPT';
+  }
+  MockElement.prototype.setAttribute = function setAttribute(this: MockScriptElement, name: string, value: string) {
+    if (name.toLowerCase() === 'src') {
+      this.src = value;
+    }
+  };
+
+  const rawSrcStore = new WeakMap<object, string>();
+  function MockHTMLScriptElement(this: MockScriptElement) {
+    this.tagName = 'SCRIPT';
+    this.onerror = null;
+    this.onload = null;
+  }
+  MockHTMLScriptElement.prototype = Object.create(MockElement.prototype);
+  Object.defineProperty(MockHTMLScriptElement.prototype, 'src', {
+    get(this: object) {
+      return rawSrcStore.get(this) ?? '';
+    },
+    set(this: MockScriptElement, value: string) {
+      outcome.nativeScriptSrcCalls += 1;
+      rawSrcStore.set(this, String(value));
+      Promise.resolve().then(() => {
+        if (typeof this.onerror === 'function') {
+          this.onerror({ type: 'error', target: this });
+        }
+      });
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  MockHTMLScriptElement.prototype.dispatchEvent = function dispatchEvent(
+    this: MockScriptElement,
+    evt: { type: string }
+  ): boolean {
+    if (evt.type === 'load' && typeof this.onload === 'function') {
+      this.onload(evt);
+    }
+    if (evt.type === 'error' && typeof this.onerror === 'function') {
+      this.onerror(evt);
+    }
+    return true;
+  };
+
+  function MockXMLHttpRequest(this: Record<string, unknown>) {
+    this.readyState = 0;
+    this.status = 0;
+  }
+  MockXMLHttpRequest.prototype.open = function open() {};
+  MockXMLHttpRequest.prototype.send = function send() {
+    outcome.nativeXhrSendCalls += 1;
+  };
+
+  const nativeSetTimeout = function setTimeout(fn: unknown): number {
+    if (typeof fn === 'function') {
+      outcome.scheduledTimers.push(fn as () => void);
+    }
+    return outcome.scheduledTimers.length;
+  };
+
+  const nativeSetInterval = function setInterval(fn: unknown): number {
+    if (typeof fn === 'function') {
+      outcome.scheduledTimers.push(fn as () => void);
+    }
+    return outcome.scheduledTimers.length;
+  };
+
+  outcome.createMockScript = () => new (MockHTMLScriptElement as unknown as new () => MockScriptElement)();
+
   outcome.window = {
-    location: { hostname },
+    location: { hostname, href: `https://${hostname}/` },
     confirm: nativeConfirm,
     alert: nativeAlert,
+    fetch: nativeFetch,
+    XMLHttpRequest: MockXMLHttpRequest as unknown as new () => Record<string, unknown>,
+    HTMLScriptElement: MockHTMLScriptElement as unknown as { prototype: Record<string, unknown> },
+    Element: MockElement as unknown as { prototype: Record<string, unknown> },
+    Event: MockEvent as unknown as new (type: string) => { type: string },
+    Response: globalThis.Response,
+    setTimeout: nativeSetTimeout,
+    setInterval: nativeSetInterval,
   };
 
   return outcome;
@@ -77,14 +191,15 @@ function nowMicros(): number {
   return Date.now() * 1000;
 }
 
-export function runAllTestCases(
+export async function runAllTestCases(
   rules: ScriptletRule[],
   config: ExtensionConfig,
   cases: TestCaseDefinition[]
-): TestCaseResult[] {
+): Promise<TestCaseResult[]> {
   const scriptSource = buildInjectScript(rules, config);
+  const results: TestCaseResult[] = [];
 
-  return cases.map((tc): TestCaseResult => {
+  for (const tc of cases) {
     const startUs = nowMicros();
     const baseline = createSandboxWindow(tc.host, true);
     const protectedBox = createSandboxWindow(tc.host, true);
@@ -99,7 +214,7 @@ export function runAllTestCases(
 
       if (tc.expectation === 'notInjected') {
         const passed = !injected && protectedBox.nativeConfirmCalls === 1 && protRes === true;
-        return {
+        results.push({
           testId: tc.id,
           passed,
           injected,
@@ -113,13 +228,14 @@ export function runAllTestCases(
           detail: passed
             ? `Host ${tc.host} did not match any MV3 manifest pattern; zero JS executed on page.`
             : `Unexpected injection or interception occurred on ${tc.host}.`,
-        };
+        });
+        continue;
       }
 
       if (tc.expectation === 'passthrough') {
         const passed =
           injected && protectedBox.nativeConfirmCalls === 1 && protRes === tc.expectedReturn;
-        return {
+        results.push({
           testId: tc.id,
           passed,
           injected,
@@ -134,12 +250,13 @@ export function runAllTestCases(
           detail: passed
             ? 'Legitimate dialog message did not match any rule and delegated directly via Reflect.apply.'
             : 'Rule pattern is too broad — it swallowed a legitimate user prompt.',
-        };
+        });
+        continue;
       }
 
       const passed =
         injected && protectedBox.nativeConfirmCalls === 0 && protRes === tc.expectedReturn;
-      return {
+      results.push({
         testId: tc.id,
         passed,
         injected,
@@ -159,7 +276,8 @@ export function runAllTestCases(
             ? `Hook installed at document_start remained active when the ${(tc.delayMs ?? 18000) / 1000}s timer callback ran.`
             : 'Dialog matched active rule and returned false (Cancel) with 0 native calls.'
           : 'No enabled confirm() rule matched this host and message string.',
-      };
+      });
+      continue;
     }
 
     if (tc.action === 'alert') {
@@ -167,7 +285,7 @@ export function runAllTestCases(
       protectedBox.window.alert(tc.message);
       const elapsedUs = Math.max(0.1, nowMicros() - startUs);
       const passed = injected && protectedBox.nativeAlertCalls === 0;
-      return {
+      results.push({
         testId: tc.id,
         passed,
         injected,
@@ -182,7 +300,8 @@ export function runAllTestCases(
         detail: passed
           ? 'Enabled alert() rule intercepted and discarded the popup message.'
           : 'Enable the optional "alert() adblock variant" rule in Rules to neutralize alert() popups.',
-      };
+      });
+      continue;
     }
 
     if (tc.action === 'checkFlag') {
@@ -198,7 +317,7 @@ export function runAllTestCases(
       }
       const elapsedUs = Math.max(0.1, nowMicros() - startUs);
       const passed = injected && afterVal === tc.expectedFlagValue && survivedOverwrite;
-      return {
+      results.push({
         testId: tc.id,
         passed,
         injected,
@@ -212,7 +331,142 @@ export function runAllTestCases(
         detail: passed
           ? `Getter returned ${String(afterVal)} and ignored an overwrite attempt setting it to false.`
           : 'Enable the optional "ad-loader flag shim" rule in Rules to protect against global variable checks.',
+      });
+      continue;
+    }
+
+    if (tc.action === 'fetchProbe') {
+      const probeUrl = tc.probeUrl ?? 'https://error-report.com/report?type=negotiate_fail';
+      const legitUrl = `https://${tc.host}/wp-json/recipes/latest`;
+      let baseStatus = 'ERR_CONNECTION_REFUSED';
+      try {
+        const b = await baseline.window.fetch(probeUrl);
+        baseStatus = String(b.status);
+      } catch {
+        baseStatus = 'ERR_CONNECTION_REFUSED';
+      }
+
+      let protStatus = 'error';
+      try {
+        const p = await protectedBox.window.fetch(probeUrl);
+        protStatus = String(p.status);
+      } catch {
+        protStatus = 'ERR_CONNECTION_REFUSED';
+      }
+      const blockedNativeFetchCount = protectedBox.nativeFetchCalls;
+
+      // Verify a legitimate first-party fetch still reaches native fetch
+      try {
+        await protectedBox.window.fetch(legitUrl);
+      } catch {
+        // Expected rejection from mock native fetch
+      }
+      const legitPassedThrough = protectedBox.nativeFetchCalls === blockedNativeFetchCount + 1;
+      const elapsedUs = Math.max(0.1, nowMicros() - startUs);
+      const passed =
+        injected && protStatus === '200' && blockedNativeFetchCount === 0 && legitPassedThrough;
+
+      results.push({
+        testId: tc.id,
+        passed,
+        injected,
+        baselineBehavior: `fetch() rejected (${baseStatus})`,
+        protectedBehavior: passed
+          ? 'Spoofed HTTP 200 OK; first-party fetch untouched'
+          : `fetch() returned ${protStatus} (${blockedNativeFetchCount} native calls)`,
+        actualReturn: protStatus,
+        expectedBehavior: 'Resolve blocked telemetry fetch with HTTP 200 OK',
+        elapsedUs,
+        detail: passed
+          ? 'Intercepted error-report.com negotiate_fail before hitting Pi-hole and returned synthetic 200 OK.'
+          : 'Enable "Spoof blocked fetch() / XHR" in Rules and ensure error-report.com is listed.',
+      });
+      continue;
+    }
+
+    if (tc.action === 'scriptOnerror') {
+      const probeUrl = tc.probeUrl ?? 'https://fb.content-loader.com/cdn.js';
+      const baseScript = baseline.createMockScript();
+      let baseErrored = false;
+      baseScript.onerror = () => {
+        baseErrored = true;
       };
+      baseScript.src = probeUrl;
+
+      const protScript = protectedBox.createMockScript();
+      let protErrored = false;
+      let protLoaded = false;
+      protScript.onerror = () => {
+        protErrored = true;
+      };
+      protScript.onload = () => {
+        protLoaded = true;
+      };
+      protScript.src = probeUrl;
+
+      await Promise.resolve();
+      const elapsedUs = Math.max(0.1, nowMicros() - startUs);
+      const passed =
+        injected &&
+        !protErrored &&
+        protLoaded &&
+        protectedBox.nativeScriptSrcCalls === 0;
+
+      results.push({
+        testId: tc.id,
+        passed,
+        injected,
+        baselineBehavior: baseErrored ? 'onerror cascade fired (ERR_CONNECTION_REFUSED)' : 'No error',
+        protectedBehavior: passed
+          ? 'Synthetic load event fired (0 network errors)'
+          : protErrored
+            ? 'onerror leaked through'
+            : 'load event did not fire',
+        actualReturn: passed ? 'load' : protErrored ? 'error' : 'none',
+        expectedBehavior: 'Neutralize onerror and emit synthetic load event',
+        elapsedUs,
+        detail: passed
+          ? 'Blocked script assignment to fb.content-loader.com before DNS lookup and fired a synthetic load event.'
+          : 'Enable "Defuse <script> onerror cascade" in Rules and keep content-loader.com listed.',
+      });
+      continue;
+    }
+
+    if (tc.action === 'watchdogTimer') {
+      let watchdogRan = false;
+      let normalRan = false;
+      const watchdogId = protectedBox.window.setTimeout(function adShieldWatchdog() {
+        const probe = 'https://error-report.com/report?type=negotiate_fail&target=fb.content-loader.com';
+        if (probe) watchdogRan = true;
+      }, 20000);
+      protectedBox.window.setTimeout(function normalUiUpdate() {
+        normalRan = true;
+      }, 16);
+
+      for (const fn of protectedBox.scheduledTimers) {
+        fn();
+      }
+      const elapsedUs = Math.max(0.1, nowMicros() - startUs);
+      const passed = injected && watchdogId === 0 && !watchdogRan && normalRan;
+
+      results.push({
+        testId: tc.id,
+        passed,
+        injected,
+        baselineBehavior: '20s anti-adblock watchdog scheduled and repeated',
+        protectedBehavior: passed
+          ? 'Watchdog dropped (id 0); normal timer ran'
+          : watchdogRan
+            ? 'Watchdog timer leaked through'
+            : 'Normal timer blocked',
+        actualReturn: `watchdog=${String(watchdogId)}, normal=${String(normalRan)}`,
+        expectedBehavior: 'Drop anti-adblock watchdog timer while running normal timers',
+        elapsedUs,
+        detail: passed
+          ? 'Callback containing negotiate_fail/content-loader was dropped before scheduling; normal UI timer executed.'
+          : 'Enable "Neutralize anti-adblock watchdog timers" in Rules.',
+      });
+      continue;
     }
 
     // doubleInject / idempotency & Reflect.apply test
@@ -229,7 +483,7 @@ export function runAllTestCases(
       protectedBox.nativeConfirmCalls === 0 &&
       reflectResult === false;
 
-    return {
+    results.push({
       testId: tc.id,
       passed,
       injected,
@@ -243,8 +497,10 @@ export function runAllTestCases(
       detail: passed
         ? 'Symbol.for guard prevented double-wrapping; Reflect.apply invocation remained intercepted.'
         : 'Idempotency guard or Reflect.apply interception failed.',
-    };
-  });
+    });
+  }
+
+  return results;
 }
 
 export function runOverheadBenchmark(

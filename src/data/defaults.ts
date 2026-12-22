@@ -1,18 +1,32 @@
 import type { ExtensionConfig, ScriptletRule, TestCaseDefinition } from '../types/extension';
 
+export const DEFAULT_BLOCKED_LOADER_DOMAINS = [
+  'content-loader.com',
+  'html-load.com',
+  'css-load.com',
+  'img-load.com',
+  'error-report.com',
+];
+
 export const DEFAULT_CONFIG: ExtensionConfig = {
   name: 'Guardlet Pi-hole Companion',
-  version: '1.1.0',
-  description: 'Minimal MAIN-world scriptlet rules, toolbar popup, and GitHub rule sync for Pi-hole users.',
+  version: '1.2.0',
+  description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, watchdog timer guard), toolbar popup, and GitHub sync.',
   includeSubdomains: true,
   includePopup: true,
   maskToString: true,
   silentFallbackLog: false,
+  loaderDefense: {
+    spoofFetchAndXhr: true,
+    defuseScriptOnerror: true,
+    guardWatchdogTimers: true,
+    blockedLoaderDomains: DEFAULT_BLOCKED_LOADER_DOMAINS,
+  },
   github: {
     owner: '',
     repo: 'guardlet-extension',
     branch: 'main',
-    rulesPath: 'rules.json',
+    rulesPath: 'extension/rules.json',
     autoIncludeRepoUrlInPopup: true,
   },
 };
@@ -28,7 +42,7 @@ export const INITIAL_RULES: ScriptletRule[] = [
     returnValue: false,
     piholeRegex: '(\\.|^)content-loader\\.com$',
     enabled: true,
-    notes: 'Neutralizes the 15–20s delayed native confirm() triggered when Pi-hole blocks content-loader.com. Returns false (Cancel) to prevent redirecting to a whitelist page.',
+    notes: 'Backup safety net for the native confirm() dialog. With proactive loader defense enabled, the script onerror cascade and negotiate_fail fetch are spoofed before this popup fires.',
     createdAt: '2026-12-22',
   },
   {
@@ -160,12 +174,48 @@ export const TEST_CASES: TestCaseDefinition[] = [
     expectation: 'idempotent',
     expectedReturn: false,
   },
+  {
+    id: 'adshield-negotiate-fail-fetch',
+    number: '09',
+    title: 'Ad-Shield negotiate_fail fetch spoof',
+    category: 'Anti-Loop',
+    description: 'Replays the exact error-report.com negotiate_fail fetch from your DevTools trace and verifies it resolves with HTTP 200 instead of failing.',
+    host: 'natashaskitchen.com',
+    action: 'fetchProbe',
+    probeUrl: 'https://error-report.com/report?version=9d17a5a&type=negotiate_fail&ns=1&target=https%3A%2F%2Ffb.content-loader.com',
+    expectation: 'spoofed200',
+    expectedReturn: '200 OK (synthetic)',
+  },
+  {
+    id: 'script-onerror-cascade',
+    number: '10',
+    title: 'Loader script onerror cascade defusal',
+    category: 'Anti-Loop',
+    description: 'Simulates addLightScripts setting src to fb.content-loader.com and ensures onerror is neutralized while a synthetic load event fires.',
+    host: 'natashaskitchen.com',
+    action: 'scriptOnerror',
+    probeUrl: 'https://fb.content-loader.com/cdn.js',
+    expectation: 'scriptLoadSpoofed',
+    expectedReturn: 'load event (0 errors)',
+  },
+  {
+    id: 'watchdog-timer-guard',
+    number: '11',
+    title: '20-second retry watchdog timer guard',
+    category: 'Anti-Loop',
+    description: 'Schedules both a negotiate_fail/content-loader watchdog callback and a normal UI timer; only the watchdog is dropped.',
+    host: 'natashaskitchen.com',
+    action: 'watchdogTimer',
+    expectation: 'timerBlocked',
+    expectedReturn: 'watchdog blocked, normal ran',
+  },
 ];
 
 export const SAMPLE_PIHOLE_DOMAINS = [
   'content-loader.com',
-  'cdn.content-loader.com',
-  'api.v2.content-loader.com',
+  'fb.content-loader.com',
+  'error-report.com',
+  'html-load.com',
   'notcontent-loader.com',
   'natashaskitchen.com',
 ];

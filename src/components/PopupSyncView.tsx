@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   CheckCircle2,
   GitBranch,
-  RefreshCw,
   Trash2,
   Copy,
   Check,
@@ -12,7 +11,6 @@ import {
 import type { ExtensionConfig, ScriptletRule } from '../types/extension';
 import { SAMPLE_POPUP_HOSTS } from '../data/defaults';
 import {
-  buildGitHubRawUrl,
   buildGitHubRepoUrl,
   getUniqueHosts,
   matchHost,
@@ -38,7 +36,6 @@ export function PopupSyncView({
   const [simulatedHost, setSimulatedHost] = useState('allrecipes.com');
   const [popupFeedback, setPopupFeedback] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [syncSimulated, setSyncSimulated] = useState<string | null>(null);
 
   const staticHosts = getUniqueHosts(rules);
   const normalizedSimHost = normalizeDomain(simulatedHost);
@@ -48,18 +45,11 @@ export function PopupSyncView({
 
   const popupAddedRules = rules.filter((r) => r.id.startsWith('popup-'));
   const githubValidation = validateGitHubConfig(config.github);
-  const rawUrl = buildGitHubRawUrl(config.github);
   const repoUrl = buildGitHubRepoUrl(config.github) || 'https://github.com/<your-user>/guardlet-extension';
   const branch = config.github.branch.trim() || 'main';
 
-  const setupCommands = [
-    'git init',
-    'git add .',
-    'git commit -m "Initial Guardlet extension"',
-    `git branch -M ${branch}`,
-    `git remote add origin ${repoUrl}.git`,
-    `git push -u origin ${branch}`,
-  ].join('\n');
+  const cloneCommand = `git clone ${repoUrl}.git`;
+  const pullCommand = `git pull --ff-only origin ${branch}`;
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -96,21 +86,13 @@ export function PopupSyncView({
     });
   };
 
-  const handleSimulateSync = () => {
-    if (githubValidation) {
-      setSyncSimulated(githubValidation);
-      return;
-    }
-    setSyncSimulated(`Configured to pull ${rawUrl} — ${rules.filter((r) => r.enabled).length} active rule(s) ready.`);
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Toolbar Popup &amp; GitHub Sync</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">Toolbar Popup &amp; Repo Updates</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Preview the on-demand Chrome popup for one-click domain rules and configure GitHub syncing so you never reload a ZIP again.
+            Preview the one-click Chrome toolbar popup for adding domains on the fly, and keep your unpacked extension updated via <code className="font-mono text-xs text-ink">git pull</code> and Reload.
           </p>
         </div>
 
@@ -270,28 +252,10 @@ export function PopupSyncView({
                 </ul>
               )}
             </div>
-
-            <div className="pt-2 border-t border-line space-y-1.5">
-              <p className="text-[11px] font-medium text-ink-muted">GitHub raw rules.json URL</p>
-              <p className="px-2 py-1.5 rounded bg-surface-elevated border border-line font-mono text-[10px] text-ink-muted truncate">
-                {rawUrl || 'Configure GitHub repo on the right →'}
-              </p>
-              <button
-                type="button"
-                onClick={handleSimulateSync}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-accent-surface border border-accent-line text-accent text-xs font-medium hover:bg-[#20363b] transition-colors"
-              >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                Sync from GitHub
-              </button>
-              {syncSimulated && (
-                <p className="text-[11px] text-ink-muted leading-snug">{syncSimulated}</p>
-              )}
-            </div>
           </div>
 
           <p className="text-xs text-ink-subtle leading-relaxed">
-            How it stays worker-free: Chrome’s <code className="font-mono text-ink-muted">chrome.scripting.registerContentScripts()</code> with <code className="font-mono text-ink-muted">persistAcrossSessions: true</code> keeps added domains active across restarts without any background script running.
+            How it stays worker-free: Chrome’s <code className="font-mono text-ink-muted">chrome.scripting.registerContentScripts()</code> with <code className="font-mono text-ink-muted">persistAcrossSessions: true</code> registers <code className="font-mono text-ink-muted">inject-dynamic.js</code> (including the same anti-loop <code className="font-mono text-ink-muted">fetch</code>/XHR, script <code className="font-mono text-ink-muted">onerror</code>, and watchdog timer guards) with zero background script running.
           </p>
         </section>
 
@@ -304,7 +268,7 @@ export function PopupSyncView({
                   GitHub repository sync settings
                 </h2>
                 <p className="mt-1 text-xs text-ink-muted">
-                  Keep your extension folder as a git clone so updates take one <code className="font-mono text-ink">./sync.sh</code> command or one click inside the popup.
+                  Keep your unpacked folder connected to GitHub so every update is just <code className="font-mono text-ink">git pull</code> (or <code className="font-mono text-ink">./sync.sh</code>) and clicking Reload in <code className="font-mono text-ink">chrome://extensions</code>.
                 </p>
               </div>
             </div>
@@ -387,26 +351,6 @@ export function PopupSyncView({
               </div>
             </div>
 
-            <label className="flex items-start justify-between gap-4 pt-2 cursor-pointer">
-              <span>
-                <span className="block text-xs font-medium text-ink">Pre-fill raw GitHub URL inside popup.html</span>
-                <span className="block text-xs text-ink-subtle mt-0.5">
-                  Embeds your public <code className="font-mono">raw.githubusercontent.com</code> URL so Sync works immediately after loading unpacked.
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                checked={config.github.autoIncludeRepoUrlInPopup}
-                onChange={(e) =>
-                  onUpdateConfig({
-                    ...config,
-                    github: { ...config.github, autoIncludeRepoUrlInPopup: e.target.checked },
-                  })
-                }
-                className="mt-0.5 h-4 w-4 accent-[#7cc4ca] rounded"
-              />
-            </label>
-
             <div className="pt-3 border-t border-line flex items-center gap-2 text-xs">
               {githubValidation ? (
                 <>
@@ -417,7 +361,7 @@ export function PopupSyncView({
                 <>
                   <CheckCircle2 className="w-4 h-4 text-ok shrink-0" aria-hidden="true" />
                   <span className="text-ink-muted truncate">
-                    Raw URL ready: <code className="font-mono text-ink">{rawUrl}</code>
+                    Repo ready: <code className="font-mono text-ink">{repoUrl}</code>
                   </span>
                 </>
               )}
@@ -427,14 +371,14 @@ export function PopupSyncView({
           <div className="bg-surface border border-line rounded-xl p-6 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-ink">One-time local repo setup</h2>
+                <h2 className="text-base font-semibold text-ink">Local repo clone &amp; update workflow</h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Run once inside your unzipped Guardlet folder, then push updates from any machine.
+                  Clone once, point Chrome <strong>Load unpacked</strong> at <code className="font-mono text-ink">extension/</code>, and pull future releases locally.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => handleCopy('setup', setupCommands)}
+                onClick={() => handleCopy('setup', `${cloneCommand}\n# later updates:\n${pullCommand}`)}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-surface-elevated border border-line rounded-lg text-ink hover:border-line-strong whitespace-nowrap shrink-0"
               >
                 {copiedKey === 'setup' ? (
@@ -452,23 +396,12 @@ export function PopupSyncView({
             </div>
 
             <pre className="p-4 rounded-lg bg-canvas border border-line text-xs font-mono text-ink leading-relaxed overflow-x-auto">
-              <code>{setupCommands}</code>
+              <code>{`${cloneCommand}\n\n# When a new version is pushed:\n${pullCommand}`}</code>
             </pre>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 text-xs">
-              <div className="space-y-1">
-                <p className="font-semibold text-ink">Option A · Local Git Pull</p>
-                <p className="text-ink-muted leading-relaxed">
-                  Run <code className="font-mono text-ink">./sync.sh</code> (macOS/Linux) or <code className="font-mono text-ink">.\sync.ps1</code> (Windows), then click Reload in <code className="font-mono text-ink">chrome://extensions</code>. Never download a ZIP again.
-                </p>
-              </div>
-              <div className="space-y-1">
-                <p className="font-semibold text-ink">Option B · In-Popup Sync</p>
-                <p className="text-ink-muted leading-relaxed">
-                  Edit <code className="font-mono text-ink">{config.github.rulesPath || 'rules.json'}</code> directly on GitHub, click the toolbar icon, and press <strong>Sync from GitHub</strong> to pull new domains live.
-                </p>
-              </div>
-            </div>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              You can also run <code className="font-mono text-ink">./sync.sh</code> (macOS/Linux) or <code className="font-mono text-ink">.\sync.ps1</code> (Windows) inside the extension folder, then click <strong className="text-ink">Reload</strong> on Guardlet in <code className="font-mono text-ink">chrome://extensions</code>. No in-popup sync URL or extra network fetches needed.
+            </p>
           </div>
         </section>
       </div>

@@ -1,7 +1,20 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "version": "1.2.0",
   "updatedAt": "2026-12-22",
   "includeSubdomains": true,
+  "loaderDefense": {
+    "spoofFetchAndXhr": true,
+    "defuseScriptOnerror": true,
+    "guardWatchdogTimers": true,
+    "blockedLoaderDomains": [
+      "content-loader.com",
+      "html-load.com",
+      "css-load.com",
+      "img-load.com",
+      "error-report.com"
+    ]
+  },
   "rules": [
     {
       "id": "natashaskitchen-confirm",

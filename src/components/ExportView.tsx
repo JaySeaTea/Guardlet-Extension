@@ -150,7 +150,7 @@ export function ExportView({ files, rules, config, onDownloadZip }: ExportViewPr
             </li>
             <li className="flex gap-3">
               <span className="font-mono text-xs text-accent tabular-nums pt-0.5">04</span>
-              <span>For future updates, run <code className="font-mono text-xs text-ink">./sync.sh</code> / <code className="font-mono text-xs text-ink">.\sync.ps1</code> and click Reload — or click <strong className="text-ink">Sync from GitHub</strong> right in the toolbar popup.</span>
+              <span>For future updates, run <code className="font-mono text-xs text-ink">git pull</code> (or <code className="font-mono text-xs text-ink">./sync.sh</code> / <code className="font-mono text-xs text-ink">.\sync.ps1</code>) and click <strong className="text-ink">Reload</strong> on Guardlet in <code className="font-mono text-xs text-ink">chrome://extensions</code>.</span>
             </li>
           </ol>
           {config.includePopup && (

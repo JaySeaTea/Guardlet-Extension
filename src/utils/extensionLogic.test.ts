@@ -10,6 +10,7 @@ import {
   buildPopupCss,
   buildRulesJson,
   matchHost,
+  minifyScript,
   validateGitHubConfig,
   validatePiholeRegex,
   validateRulePattern,
@@ -88,20 +89,40 @@ test('GitHub raw URL builder and config validation work accurately', () => {
   );
 });
 
-test('buildRulesJson and inject-dynamic.js produce valid syncable outputs', () => {
+test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
-  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.schemaVersion, 2);
+  assert.equal(parsed.version, '1.2.0');
+  assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
+  assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
+  assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
   assert.equal(parsed.rules.length, INITIAL_RULES.length);
   assert.equal(parsed.rules[0].hostPattern, 'natashaskitchen.com');
 
   const dynSrc = buildInjectDynamicScript(DEFAULT_CONFIG);
-  const mockWin: { confirm: (m: string) => boolean; [k: string]: unknown } = {
+  let nativeFetchCalls = 0;
+  const mockWin: Record<string, unknown> = {
+    location: { hostname: 'allrecipes.com', href: 'https://allrecipes.com/' },
     confirm: () => true,
+    fetch: () => {
+      nativeFetchCalls += 1;
+      return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
+    },
+    setTimeout: () => 42,
+    setInterval: () => 43,
   };
   const fn = new Function('window', 'console', dynSrc);
   fn(mockWin, { info: () => {} });
-  assert.equal(mockWin.confirm('Please disable your ad blocker to continue.'), false);
-  assert.equal(mockWin.confirm('Delete this saved recipe?'), true);
+  const confirm = mockWin.confirm as (m: string) => boolean;
+  assert.equal(confirm('Please disable your ad blocker to continue.'), false);
+  assert.equal(confirm('Delete this saved recipe?'), true);
+  const fetchFn = mockWin.fetch as (u: string) => Promise<Response>;
+  const spoofed = await fetchFn('https://error-report.com/report?type=negotiate_fail');
+  assert.equal(spoofed.status, 200);
+  assert.equal(nativeFetchCalls, 0);
+  const setTimeoutFn = mockWin.setTimeout as (fn: unknown, ms: number) => number;
+  assert.equal(setTimeoutFn(() => 'negotiate_fail', 20000), 0);
+  assert.equal(setTimeoutFn(() => 'normal', 16), 42);
 });
 
 test('generated popup.css uses native dark surfaces and muted frosted highlight', () => {
@@ -110,8 +131,8 @@ test('generated popup.css uses native dark surfaces and muted frosted highlight'
   assert.match(css, /#7cc4ca/i);
 });
 
-test('default rules pass core confirm/passthrough/isolation/idempotency tests and flag optional backups', () => {
-  const results = runAllTestCases(INITIAL_RULES, DEFAULT_CONFIG, TEST_CASES);
+test('default rules pass core confirm/passthrough/isolation/idempotency and all 3 anti-loop tests', async () => {
+  const results = await runAllTestCases(INITIAL_RULES, DEFAULT_CONFIG, TEST_CASES);
   const byId = new Map(results.map((r) => [r.testId, r]));
 
   assert.equal(byId.get('exact-natasha-confirm')?.passed, true);
@@ -120,24 +141,85 @@ test('default rules pass core confirm/passthrough/isolation/idempotency tests an
   assert.equal(byId.get('delayed-timer-probe')?.passed, true);
   assert.equal(byId.get('non-matching-host-isolation')?.passed, true);
   assert.equal(byId.get('idempotent-double-inject')?.passed, true);
+  assert.equal(byId.get('adshield-negotiate-fail-fetch')?.passed, true);
+  assert.equal(byId.get('script-onerror-cascade')?.passed, true);
+  assert.equal(byId.get('watchdog-timer-guard')?.passed, true);
 
   assert.equal(byId.get('alert-fallback-check')?.passed, false);
   assert.equal(byId.get('global-flag-shim')?.passed, false);
 });
 
-test('all 8 test cases pass when optional alert and global flag rules are enabled', () => {
+test('all 11 test cases pass when optional alert and global flag rules are enabled', async () => {
   const allEnabled = INITIAL_RULES.map((r) => ({ ...r, enabled: true }));
-  const results = runAllTestCases(allEnabled, DEFAULT_CONFIG, TEST_CASES);
+  const results = await runAllTestCases(allEnabled, DEFAULT_CONFIG, TEST_CASES);
+  assert.equal(results.length, 11);
   for (const result of results) {
     assert.equal(result.passed, true, `Expected ${result.testId} to pass: ${result.detail}`);
   }
 });
 
-test('generated inject.js compiles cleanly and exposes native-like toString when maskToString is true', () => {
+test('disabling loaderDefense toggles turns off corresponding protections cleanly', async () => {
+  const disabledConfig = {
+    ...DEFAULT_CONFIG,
+    loaderDefense: {
+      ...DEFAULT_CONFIG.loaderDefense,
+      spoofFetchAndXhr: false,
+      defuseScriptOnerror: false,
+      guardWatchdogTimers: false,
+    },
+  };
+  const results = await runAllTestCases(INITIAL_RULES, disabledConfig, TEST_CASES);
+  const byId = new Map(results.map((r) => [r.testId, r]));
+  assert.equal(byId.get('adshield-negotiate-fail-fetch')?.passed, false);
+  assert.equal(byId.get('script-onerror-cascade')?.passed, false);
+  assert.equal(byId.get('watchdog-timer-guard')?.passed, false);
+  assert.equal(byId.get('exact-natasha-confirm')?.passed, true);
+});
+
+test('XMLHttpRequest spoof returns synthetic 200 OK for blocked loader domains without calling native send', async () => {
+  const src = buildInjectScript(INITIAL_RULES, DEFAULT_CONFIG);
+  let nativeSendCalls = 0;
+  function MockXHR(this: Record<string, unknown>) {
+    this.readyState = 0;
+    this.status = 0;
+  }
+  MockXHR.prototype.open = function open() {};
+  MockXHR.prototype.send = function send() {
+    nativeSendCalls += 1;
+  };
+  const win: Record<string, unknown> = {
+    location: { hostname: 'natashaskitchen.com', href: 'https://natashaskitchen.com/' },
+    confirm: () => true,
+    XMLHttpRequest: MockXHR,
+  };
+  new Function('window', 'console', src)(win, { info: () => {} });
+
+  const blocked = new (MockXHR as unknown as new () => Record<string, unknown>)();
+  let loaded = false;
+  blocked.onload = () => {
+    loaded = true;
+  };
+  (blocked.open as (m: string, u: string) => void)('GET', 'https://fb.content-loader.com/check.js');
+  (blocked.send as () => void)();
+  await Promise.resolve();
+  assert.equal(blocked.status, 200);
+  assert.equal(blocked.readyState, 4);
+  assert.equal(loaded, true);
+  assert.equal(nativeSendCalls, 0);
+
+  const legit = new (MockXHR as unknown as new () => Record<string, unknown>)();
+  (legit.open as (m: string, u: string) => void)('GET', 'https://natashaskitchen.com/api/search');
+  (legit.send as () => void)();
+  assert.equal(nativeSendCalls, 1);
+});
+
+test('generated inject.js and minified inject.min.js compile cleanly and keep Reflect.apply', () => {
   const src = buildInjectScript(INITIAL_RULES, { ...DEFAULT_CONFIG, maskToString: true });
   assert.match(src, /Symbol\.for\('__guardlet_mv3_v1__'\)/);
   assert.match(src, /Reflect\.apply/);
   assert.doesNotThrow(() => new Function('window', 'console', src));
+  const minSrc = minifyScript(src);
+  assert.doesNotThrow(() => new Function('window', 'console', minSrc));
 });
 
 test('evaluateCustomPrompt distinguishes suppressed, passthrough, and not-injected states', () => {
@@ -197,4 +279,16 @@ test('createZipBytes packages all inZip extension files including popup and GitH
   assert.equal(view.getUint32(bytes.length - 22, true), 0x06054b50);
   assert.equal(view.getUint16(bytes.length - 12, true), files.length);
   assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+});
+
+test('generated popup.html and popup.js omit GitHub sync controls and keep Add domain lean', async () => {
+  const { buildPopupHtml, buildPopupJs } = await import('./extensionLogic');
+  const html = buildPopupHtml(DEFAULT_CONFIG);
+  const js = buildPopupJs(INITIAL_RULES, DEFAULT_CONFIG);
+
+  assert.doesNotMatch(html, /sync-url|sync-github|Sync from GitHub/i);
+  assert.doesNotMatch(js, /fetch\(|raw\.githubusercontent|sync-url|sync-github/i);
+  assert.match(html, /id="toggle-domain"/);
+  assert.match(js, /registerContentScripts/);
+  assert.doesNotThrow(() => new Function(js));
 });

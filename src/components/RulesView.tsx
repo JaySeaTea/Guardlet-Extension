@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { Plus, Trash2, CheckCircle2, XCircle, Search, RotateCcw } from 'lucide-react';
+import { Plus, Trash2, CheckCircle2, XCircle, Search, RotateCcw, Shield, X } from 'lucide-react';
 import type { ExtensionConfig, MatchMode, RuleKind, ScriptletRule } from '../types/extension';
-import { SAMPLE_PIHOLE_DOMAINS } from '../data/defaults';
+import { DEFAULT_BLOCKED_LOADER_DOMAINS, SAMPLE_PIHOLE_DOMAINS } from '../data/defaults';
 import { normalizeDomain, validatePiholeRegex, validateRulePattern } from '../utils/extensionLogic';
 
 interface RulesViewProps {
@@ -36,6 +36,40 @@ export function RulesView({
 
   const [testRegex, setTestRegex] = useState('(\\.|^)content-loader\\.com$');
   const [testDomain, setTestDomain] = useState('cdn.content-loader.com');
+  const [newLoaderDomain, setNewLoaderDomain] = useState('');
+  const [loaderDomainError, setLoaderDomainError] = useState<string | null>(null);
+
+  const handleAddLoaderDomain = (e: FormEvent) => {
+    e.preventDefault();
+    const clean = normalizeDomain(newLoaderDomain);
+    if (!clean || !clean.includes('.')) {
+      setLoaderDomainError('Enter a valid domain such as ad-loader.example.');
+      return;
+    }
+    if (config.loaderDefense.blockedLoaderDomains.includes(clean)) {
+      setLoaderDomainError(`${clean} is already in the list.`);
+      return;
+    }
+    onUpdateConfig({
+      ...config,
+      loaderDefense: {
+        ...config.loaderDefense,
+        blockedLoaderDomains: [...config.loaderDefense.blockedLoaderDomains, clean],
+      },
+    });
+    setNewLoaderDomain('');
+    setLoaderDomainError(null);
+  };
+
+  const handleRemoveLoaderDomain = (domain: string) => {
+    onUpdateConfig({
+      ...config,
+      loaderDefense: {
+        ...config.loaderDefense,
+        blockedLoaderDomains: config.loaderDefense.blockedLoaderDomains.filter((d) => d !== domain),
+      },
+    });
+  };
 
   const filteredRules = rules.filter((rule) => {
     if (filterMode === 'enabled' && !rule.enabled) return false;
@@ -508,12 +542,171 @@ export function RulesView({
         )}
       </div>
 
+      <section className="bg-surface border border-line rounded-xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-ink flex items-center gap-2">
+              <Shield className="w-4 h-4 text-accent" aria-hidden="true" />
+              Proactive anti-loop defenses
+            </h2>
+            <p className="mt-1 text-xs text-ink-muted max-w-2xl leading-relaxed">
+              Neutralizes the Ad-Shield cascade (<code className="font-mono text-ink">addLightScripts → onerror → cdn.js → error-report.com negotiate_fail</code>) inside <code className="font-mono text-ink">MAIN</code> world at <code className="font-mono text-ink">document_start</code> so the 20-second screen blank never triggers. Applied to both static rules and popup-added domains.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateConfig({
+                ...config,
+                loaderDefense: {
+                  ...config.loaderDefense,
+                  blockedLoaderDomains: DEFAULT_BLOCKED_LOADER_DOMAINS,
+                },
+              })
+            }
+            className="text-xs font-medium text-ink-muted hover:text-ink border border-line-strong bg-surface-elevated rounded-lg px-3 py-1.5 whitespace-nowrap shrink-0 self-start"
+          >
+            Restore loader list
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <label className="flex items-start justify-between gap-3 p-4 rounded-lg bg-canvas/70 border border-line cursor-pointer">
+            <span>
+              <span className="block text-xs font-semibold text-ink">Defuse &lt;script&gt; onerror</span>
+              <span className="block text-xs text-ink-subtle mt-1 leading-relaxed">
+                Blocks <code className="font-mono text-ink-muted">src</code> / <code className="font-mono text-ink-muted">setAttribute</code> on listed loader domains and fires a synthetic <code className="font-mono text-ink-muted">load</code> event before DNS errors occur.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={config.loaderDefense.defuseScriptOnerror}
+              onChange={(e) =>
+                onUpdateConfig({
+                  ...config,
+                  loaderDefense: {
+                    ...config.loaderDefense,
+                    defuseScriptOnerror: e.target.checked,
+                  },
+                })
+              }
+              className="mt-0.5 h-4 w-4 accent-[#7cc4ca] rounded shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-3 p-4 rounded-lg bg-canvas/70 border border-line cursor-pointer">
+            <span>
+              <span className="block text-xs font-semibold text-ink">Spoof fetch() &amp; XHR</span>
+              <span className="block text-xs text-ink-subtle mt-1 leading-relaxed">
+                Resolves blocked telemetry and loader probes (such as <code className="font-mono text-ink-muted">negotiate_fail</code>) with synthetic HTTP <code className="font-mono text-ink-muted">200 OK</code>.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={config.loaderDefense.spoofFetchAndXhr}
+              onChange={(e) =>
+                onUpdateConfig({
+                  ...config,
+                  loaderDefense: {
+                    ...config.loaderDefense,
+                    spoofFetchAndXhr: e.target.checked,
+                  },
+                })
+              }
+              className="mt-0.5 h-4 w-4 accent-[#7cc4ca] rounded shrink-0"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-3 p-4 rounded-lg bg-canvas/70 border border-line cursor-pointer">
+            <span>
+              <span className="block text-xs font-semibold text-ink">Guard watchdog timers</span>
+              <span className="block text-xs text-ink-subtle mt-1 leading-relaxed">
+                Drops <code className="font-mono text-ink-muted">setTimeout</code>/<code className="font-mono text-ink-muted">setInterval</code> callbacks referencing anti-adblock markers while letting normal timers run.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={config.loaderDefense.guardWatchdogTimers}
+              onChange={(e) =>
+                onUpdateConfig({
+                  ...config,
+                  loaderDefense: {
+                    ...config.loaderDefense,
+                    guardWatchdogTimers: e.target.checked,
+                  },
+                })
+              }
+              className="mt-0.5 h-4 w-4 accent-[#7cc4ca] rounded shrink-0"
+            />
+          </label>
+        </div>
+
+        <div className="pt-4 border-t border-line space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <label htmlFor="loader-domain-input" className="text-xs font-medium text-ink-muted">
+              Blocked loader &amp; telemetry domains ({config.loaderDefense.blockedLoaderDomains.length})
+            </label>
+            <form onSubmit={handleAddLoaderDomain} className="flex items-center gap-2">
+              <input
+                id="loader-domain-input"
+                type="text"
+                value={newLoaderDomain}
+                onChange={(e) => {
+                  setNewLoaderDomain(e.target.value);
+                  if (loaderDomainError) setLoaderDomainError(null);
+                }}
+                placeholder="e.g. ad-recover.example"
+                className="w-52 px-2.5 py-1.5 text-xs font-mono bg-surface-elevated border border-line rounded-lg text-ink placeholder:text-ink-subtle focus:outline-none focus:border-accent"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-accent bg-accent-surface border border-accent-line rounded-lg hover:bg-[#20363b] whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Add domain
+              </button>
+            </form>
+          </div>
+
+          {loaderDomainError && (
+            <p role="alert" className="text-xs text-err">
+              {loaderDomainError}
+            </p>
+          )}
+
+          {config.loaderDefense.blockedLoaderDomains.length === 0 ? (
+            <p className="text-xs text-warn">
+              No loader domains listed — proactive fetch/script spoofing is currently inactive.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {config.loaderDefense.blockedLoaderDomains.map((domain) => (
+                <div
+                  key={domain}
+                  className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-canvas border border-line text-xs font-mono text-ink"
+                >
+                  <span className="truncate">{domain}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveLoaderDomain(domain)}
+                    aria-label={`Remove loader domain ${domain}`}
+                    className="text-ink-subtle hover:text-err p-0.5 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-ink">Extension behavior options</h2>
             <p className="mt-1 text-xs text-ink-subtle">
-              Keep every option lean so the generated scriptlet stays minimal (~1.6 KB minified).
+              Keep every option lean so the generated scriptlet stays small with zero background worker.
             </p>
           </div>
           <div className="space-y-3 divide-y divide-line/60">

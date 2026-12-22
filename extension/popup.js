@@ -2,9 +2,7 @@
   'use strict';
   const STATIC_HOSTS = ["natashaskitchen.com"];
   const SUBDOMAINS = true;
-  const DEFAULT_SYNC_URL = "";
   const STORAGE_KEY = 'guardlet_dynamic_hosts';
-  const SYNC_URL_KEY = 'guardlet_sync_url';
   const SCRIPT_PREFIX = 'guardlet-dyn-';
 
   const hostEl = document.getElementById('current-host');
@@ -13,9 +11,6 @@
   const reloadBtn = document.getElementById('reload-tab');
   const countEl = document.getElementById('dynamic-count');
   const listEl = document.getElementById('domain-list');
-  const syncInput = document.getElementById('sync-url');
-  const syncBtn = document.getElementById('sync-github');
-  const syncStatusEl = document.getElementById('sync-status');
 
   let activeTabId = null;
   let activeHost = '';
@@ -134,50 +129,9 @@
     window.close();
   });
 
-  syncBtn.addEventListener('click', async () => {
-    const url = syncInput.value.trim();
-    if (!url.startsWith('https://')) {
-      syncStatusEl.textContent = 'Enter a valid https:// raw GitHub URL.';
-      syncStatusEl.className = 'hint err';
-      return;
-    }
-    await chrome.storage.local.set({ [SYNC_URL_KEY]: url });
-    syncStatusEl.textContent = 'Fetching rules.json…';
-    syncStatusEl.className = 'hint';
-    try {
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      const remoteHosts = (Array.isArray(data.rules) ? data.rules : [])
-        .filter((r) => r && r.enabled !== false && r.hostPattern)
-        .map((r) => normalizeHost(r.hostPattern))
-        .filter((h) => h && !isCoveredBy(h, STATIC_HOSTS));
-      const origins = Array.from(new Set(remoteHosts.flatMap(patternsFor)));
-      if (origins.length > 0) {
-        const granted = await chrome.permissions.request({ origins });
-        if (!granted) {
-          syncStatusEl.textContent = 'Site permission declined; sync stopped.';
-          syncStatusEl.className = 'hint err';
-          return;
-        }
-      }
-      for (const oldHost of dynamicHosts) {
-        if (!remoteHosts.includes(oldHost)) await unregisterHost(oldHost);
-      }
-      for (const host of remoteHosts) await registerHost(host);
-      await saveDynamicHosts(remoteHosts);
-      syncStatusEl.textContent = 'Synced ' + remoteHosts.length + ' dynamic domain(s) from GitHub.';
-      syncStatusEl.className = 'hint ok';
-    } catch (err) {
-      syncStatusEl.textContent = 'Sync failed: ' + (err && err.message ? err.message : 'network error');
-      syncStatusEl.className = 'hint err';
-    }
-  });
-
   async function init() {
-    const stored = await chrome.storage.local.get([STORAGE_KEY, SYNC_URL_KEY]);
+    const stored = await chrome.storage.local.get([STORAGE_KEY]);
     dynamicHosts = Array.isArray(stored[STORAGE_KEY]) ? stored[STORAGE_KEY] : [];
-    syncInput.value = stored[SYNC_URL_KEY] || DEFAULT_SYNC_URL;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab && tab.url && tab.url.startsWith('https://')) {

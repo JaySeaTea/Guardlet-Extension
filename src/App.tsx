@@ -47,9 +47,18 @@ function loadStoredConfig(): ExtensionConfig {
     const raw = localStorage.getItem(STORAGE_CONFIG_KEY);
     if (!raw) return DEFAULT_CONFIG;
     const parsed = JSON.parse(raw);
+    const rawDomains = parsed?.loaderDefense?.blockedLoaderDomains;
     return {
       ...DEFAULT_CONFIG,
       ...parsed,
+      loaderDefense: {
+        ...DEFAULT_CONFIG.loaderDefense,
+        ...(parsed?.loaderDefense ?? {}),
+        blockedLoaderDomains:
+          Array.isArray(rawDomains) && rawDomains.length > 0
+            ? rawDomains
+            : DEFAULT_CONFIG.loaderDefense.blockedLoaderDomains,
+      },
       github: {
         ...DEFAULT_CONFIG.github,
         ...(parsed?.github ?? {}),
@@ -94,7 +103,7 @@ export default function App() {
   }, [generatedFiles]);
 
   const handleRunTests = () => {
-    setTestResults(runAllTestCases(rules, config, TEST_CASES));
+    void runAllTestCases(rules, config, TEST_CASES).then(setTestResults);
   };
 
   const handleRunBenchmark = () => {
@@ -104,14 +113,14 @@ export default function App() {
   const handleUpdateRules = (nextRules: ScriptletRule[]) => {
     setRules(nextRules);
     if (testResults) {
-      setTestResults(runAllTestCases(nextRules, config, TEST_CASES));
+      void runAllTestCases(nextRules, config, TEST_CASES).then(setTestResults);
     }
   };
 
   const handleUpdateConfig = (nextConfig: ExtensionConfig) => {
     setConfig(nextConfig);
     if (testResults) {
-      setTestResults(runAllTestCases(rules, nextConfig, TEST_CASES));
+      void runAllTestCases(rules, nextConfig, TEST_CASES).then(setTestResults);
     }
   };
 
@@ -144,7 +153,7 @@ export default function App() {
   const handleResetDefaults = () => {
     setRules(INITIAL_RULES);
     setConfig(DEFAULT_CONFIG);
-    setTestResults(runAllTestCases(INITIAL_RULES, DEFAULT_CONFIG, TEST_CASES));
+    void runAllTestCases(INITIAL_RULES, DEFAULT_CONFIG, TEST_CASES).then(setTestResults);
     setBenchmark(null);
   };
 
@@ -155,7 +164,7 @@ export default function App() {
         : r
     );
     setRules(nextRules);
-    setTestResults(runAllTestCases(nextRules, config, TEST_CASES));
+    void runAllTestCases(nextRules, config, TEST_CASES).then(setTestResults);
   };
 
   const handleDownloadZip = () => {

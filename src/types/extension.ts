@@ -26,6 +26,13 @@ export interface GitHubSyncConfig {
   autoIncludeRepoUrlInPopup: boolean;
 }
 
+export interface LoaderDefenseConfig {
+  spoofFetchAndXhr: boolean;
+  defuseScriptOnerror: boolean;
+  guardWatchdogTimers: boolean;
+  blockedLoaderDomains: string[];
+}
+
 export interface ExtensionConfig {
   name: string;
   version: string;
@@ -34,6 +41,7 @@ export interface ExtensionConfig {
   includePopup: boolean;
   maskToString: boolean;
   silentFallbackLog: boolean;
+  loaderDefense: LoaderDefenseConfig;
   github: GitHubSyncConfig;
 }
 
@@ -55,17 +63,35 @@ export interface GeneratedFile {
   inZip: boolean;
 }
 
-export type TestExpectation = 'suppress' | 'passthrough' | 'flagShimmed' | 'notInjected' | 'idempotent';
+export type TestExpectation =
+  | 'suppress'
+  | 'passthrough'
+  | 'flagShimmed'
+  | 'notInjected'
+  | 'idempotent'
+  | 'spoofed200'
+  | 'scriptLoadSpoofed'
+  | 'timerBlocked';
 
 export interface TestCaseDefinition {
   id: string;
   number: string;
   title: string;
-  category: 'Dialog' | 'Variation' | 'Safety' | 'Timing' | 'Isolation' | 'Integrity';
+  category: 'Dialog' | 'Variation' | 'Safety' | 'Timing' | 'Isolation' | 'Integrity' | 'Anti-Loop';
   description: string;
   host: string;
-  action: 'confirm' | 'alert' | 'checkFlag' | 'delayedConfirm' | 'cachedCall' | 'doubleInject';
+  action:
+    | 'confirm'
+    | 'alert'
+    | 'checkFlag'
+    | 'delayedConfirm'
+    | 'cachedCall'
+    | 'doubleInject'
+    | 'fetchProbe'
+    | 'scriptOnerror'
+    | 'watchdogTimer';
   message?: string;
+  probeUrl?: string;
   delayMs?: number;
   flagName?: string;
   expectedFlagValue?: boolean;

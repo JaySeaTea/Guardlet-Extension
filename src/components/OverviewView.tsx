@@ -41,10 +41,10 @@ export function OverviewView({
               Pi-hole companion · Manifest V3 · Zero background worker
             </p>
             <h1 className="mt-2.5 text-2xl sm:text-3xl font-semibold tracking-tight text-ink [text-wrap:balance]">
-              Stop anti-adblock confirm() popups without a heavy blocker
+              Stop Ad-Shield loops and confirm() popups without a heavy blocker
             </h1>
             <p className="mt-3 text-sm sm:text-base leading-relaxed text-ink-muted max-w-2xl">
-              Your Pi-hole rule blocks <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">(\.|^)content-loader\.com$</code> at DNS lookup, so the ad script never arrives. The page waits 15–20 seconds and fires a native <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">confirm()</code> dialog. Guardlet intercepts only that dialog in <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">MAIN</code> world at <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">document_start</code>, with an on-demand toolbar popup and GitHub rule syncing.
+              Your Pi-hole rule blocks <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">(\.|^)content-loader\.com$</code> at DNS lookup. When the loader fails, Ad-Shield triggers <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">onerror → negotiate_fail</code> and loops every 20 seconds. Guardlet runs proactive <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">MAIN</code>-world scriptlets at <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">document_start</code> to spoof those checks before the screen blanks.
             </p>
           </div>
 
@@ -168,15 +168,15 @@ export function OverviewView({
             <li className="flex gap-3">
               <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">02</span>
               <div>
-                <p className="font-medium text-ink">GitHub repo updates without a new ZIP</p>
-                <p className="mt-0.5">Point your local extension folder at GitHub once. Pull changes via <code className="font-mono text-xs text-ink">./sync.sh</code> or <code className="font-mono text-xs text-ink">.\sync.ps1</code>, or click <strong>Sync from GitHub</strong> inside the popup to fetch raw <code className="font-mono text-xs text-ink">rules.json</code>.</p>
+                <p className="font-medium text-ink">Local repo updates without a new ZIP</p>
+                <p className="mt-0.5">Point your local extension folder at GitHub once. Run <code className="font-mono text-xs text-ink">git pull</code> (or <code className="font-mono text-xs text-ink">./sync.sh</code> / <code className="font-mono text-xs text-ink">.\sync.ps1</code>) and click <strong>Reload</strong> in <code className="font-mono text-xs text-ink">chrome://extensions</code>.</p>
               </div>
             </li>
             <li className="flex gap-3">
               <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">03</span>
               <div>
-                <p className="font-medium text-ink">DNS stays fast inside Pi-hole</p>
-                <p className="mt-0.5">Pi-hole blocks <code className="font-mono text-xs text-ink">content-loader.com</code> on your whole network while Guardlet silently resolves only the leftover first-party <code className="font-mono text-xs text-ink">confirm()</code> dialog.</p>
+                <p className="font-medium text-ink">No background service worker needed</p>
+                <p className="mt-0.5">MV3 service workers cannot alter page JS <code className="font-mono text-xs text-ink">onerror</code> handlers or spoof response bodies. Proactive <code className="font-mono text-xs text-ink">MAIN</code>-world scriptlets stop the cascade directly while Pi-hole keeps DNS blocking fast across your network.</p>
               </div>
             </li>
           </ol>
@@ -224,7 +224,7 @@ export function OverviewView({
                 <tr>
                   <td className="py-2.5 pr-4 text-ink font-medium">Runtime overhead</td>
                   <td className="py-2.5 px-3 text-ink-subtle">CSS + DOM + DNR</td>
-                  <td className="py-2.5 pl-3 text-ink">1 string check on dialog</td>
+                  <td className="py-2.5 pl-3 text-ink">Scoped loader &amp; dialog hooks</td>
                 </tr>
               </tbody>
             </table>
