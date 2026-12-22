@@ -92,7 +92,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.0');
+  assert.equal(parsed.version, '1.2.1');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -292,3 +292,103 @@ test('generated popup.html and popup.js omit GitHub sync controls and keep Add d
   assert.match(js, /registerContentScripts/);
   assert.doesNotThrow(() => new Function(js));
 });
+
+test('HAR regression: spoofs /abd/abd.js probe, strips Ad-Shield inline script handlers, and drops body-wipe intervals', async () => {
+  const src = buildInjectScript(INITIAL_RULES, DEFAULT_CONFIG);
+  let nativeXhrCalls = 0;
+  let nativeFetchCalls = 0;
+  let nativeSetAttrCalls: Array<[string, string]> = [];
+  const scheduled: Array<string> = [];
+
+  function MockXHR(this: Record<string, unknown>) {
+    this.readyState = 0;
+    this.status = 0;
+  }
+  MockXHR.prototype.open = function open() {};
+  MockXHR.prototype.send = function send() {
+    nativeXhrCalls += 1;
+  };
+
+  function MockElement(this: Record<string, unknown>) {
+    this.tagName = 'SCRIPT';
+  }
+  MockElement.prototype.setAttribute = function setAttribute(name: string, value: string) {
+    nativeSetAttrCalls.push([name, value]);
+  };
+  MockElement.prototype.dispatchEvent = function dispatchEvent() {
+    return true;
+  };
+
+  function MockHTMLScriptElement(this: Record<string, unknown>) {
+    this.tagName = 'SCRIPT';
+  }
+  MockHTMLScriptElement.prototype = Object.create(MockElement.prototype);
+  Object.defineProperty(MockHTMLScriptElement.prototype, 'src', {
+    get() { return ''; },
+    set() {},
+    configurable: true,
+  });
+
+  const win: Record<string, unknown> = {
+    location: { hostname: 'natashaskitchen.com', href: 'https://natashaskitchen.com/instant-pot-whole-chicken/' },
+    confirm: () => true,
+    XMLHttpRequest: MockXHR,
+    Element: MockElement,
+    HTMLScriptElement: MockHTMLScriptElement,
+    fetch: () => {
+      nativeFetchCalls += 1;
+      return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
+    },
+    setTimeout: (fn: unknown) => {
+      scheduled.push(String(fn));
+      return scheduled.length;
+    },
+    setInterval: (fn: unknown) => {
+      scheduled.push(String(fn));
+      return scheduled.length;
+    },
+  };
+  new Function('window', 'console', src)(win, { info: () => {} });
+
+  // 1. /abd/abd.js probe on rapt-c-1.net returns synthetic empty 200 OK via XHR and fetch
+  const abdXhr = new (MockXHR as unknown as new () => Record<string, unknown>)();
+  let abdLoaded = false;
+  abdXhr.onload = () => {
+    abdLoaded = true;
+  };
+  (abdXhr.open as (m: string, u: string) => void)('GET', 'https://ads.rapt-c-1.net/abd/abd.js');
+  (abdXhr.send as () => void)();
+  await Promise.resolve();
+  assert.equal(abdXhr.status, 200);
+  assert.equal(abdXhr.responseText, '');
+  assert.equal(abdLoaded, true);
+  assert.equal(nativeXhrCalls, 0);
+
+  const abdFetch = await (win.fetch as (u: string) => Promise<Response>)('https://ads.rapt-c-0.net/abd/abd.js');
+  assert.equal(abdFetch.status, 200);
+  assert.equal(nativeFetchCalls, 0);
+
+  // 2. html-load.com / peacefulparrot.com script inline onload/onerror attributes are dropped
+  const adScript = new (MockHTMLScriptElement as unknown as new () => { setAttribute: (name: string, value: string) => void })();
+  adScript.setAttribute('src', 'https://html-load.com/bundle.js');
+  adScript.setAttribute('onload', '(async()=>{const e=r.body;e&&(e.remove(),e.innerHTML="");})()');
+  adScript.setAttribute('onerror', 'fetch("https://step.peacefulparrot.com/api.js")');
+  adScript.setAttribute('charset', 'UTF-8');
+  assert.deepEqual(nativeSetAttrCalls, [['charset', 'UTF-8']]);
+
+  // 3. Legitimate script onload still passes through untouched
+  nativeSetAttrCalls = [];
+  const legitScript = new (MockHTMLScriptElement as unknown as new () => { setAttribute: (name: string, value: string) => void })();
+  legitScript.setAttribute('src', 'https://natashaskitchen.com/app.js');
+  legitScript.setAttribute('onload', 'window.__nkReady = true');
+  assert.equal(nativeSetAttrCalls.length, 2);
+
+  // 4. Body-removal setInterval from addLightScripts() is dropped; normal interval runs
+  const setIntervalFn = win.setInterval as (fn: unknown, ms: number) => number;
+  assert.equal(
+    setIntervalFn('(()=>{const e=r.body;e&&(e.remove(),e.innerHTML=\'\')})', 100),
+    0
+  );
+  assert.ok(setIntervalFn('window.uiTick()', 1000) > 0);
+});
+

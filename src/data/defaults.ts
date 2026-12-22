@@ -3,14 +3,16 @@ import type { ExtensionConfig, ScriptletRule, TestCaseDefinition } from '../type
 export const DEFAULT_BLOCKED_LOADER_DOMAINS = [
   'content-loader.com',
   'html-load.com',
+  'html-load.cc',
   'css-load.com',
   'img-load.com',
   'error-report.com',
+  'peacefulparrot.com',
 ];
 
 export const DEFAULT_CONFIG: ExtensionConfig = {
   name: 'Guardlet Pi-hole Companion',
-  version: '1.2.0',
+  version: '1.2.1',
   description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, watchdog timer guard), toolbar popup, and GitHub sync.',
   includeSubdomains: true,
   includePopup: true,

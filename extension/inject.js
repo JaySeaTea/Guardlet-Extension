@@ -37,7 +37,8 @@
     return fn;
   };
 
-  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","css-load.com","img-load.com","error-report.com"];
+  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com"];
+  const PROBE_PATH_RE = /\/abd\/abd\.js(?:$|[?#])/i;
   const matchesBlockedDomain = (rawUrl) => {
     if (!rawUrl) return false;
     const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
@@ -57,7 +58,15 @@
       return false;
     }
   };
+  const matchesSpoofedRequest = (rawUrl) => {
+    if (matchesBlockedDomain(rawUrl)) return true;
+    if (!rawUrl) return false;
+    const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
+    return PROBE_PATH_RE.test(str);
+  };
 
+  const LOADER_HANDLER_RE = /(as_req_v1|_as_bfa_retry|error-report|html-load|content-loader|peacefulparrot|\.body\b[\s\S]{0,40}\.remove\()/i;
+  const blockedScripts = typeof WeakSet === 'function' ? new WeakSet() : null;
   const triggerSyntheticLoad = (el) => {
     Promise.resolve().then(() => {
       const Evt = window.Event || (typeof Event === 'function' ? Event : null);
@@ -76,6 +85,7 @@
       const wrappedSetSrc = function setSrc(value) {
         if (matchesBlockedDomain(value)) {
 
+          if (blockedScripts) blockedScripts.add(this);
           try { this.onerror = null; } catch (_) {}
           triggerSyntheticLoad(this);
           return value;
@@ -97,11 +107,21 @@
   if (window.Element && window.Element.prototype && typeof window.Element.prototype.setAttribute === 'function') {
     const nativeSetAttr = window.Element.prototype.setAttribute;
     const wrappedSetAttr = function setAttribute(name, value) {
-      if (String(name || '').toLowerCase() === 'src' && String(this && this.tagName || '').toUpperCase() === 'SCRIPT' && matchesBlockedDomain(value)) {
+      const attrName = String(name || '').toLowerCase();
+      const isScript = String(this && this.tagName || '').toUpperCase() === 'SCRIPT';
+      if (isScript && attrName === 'src' && matchesBlockedDomain(value)) {
 
+        if (blockedScripts) blockedScripts.add(this);
         try { this.onerror = null; } catch (_) {}
         triggerSyntheticLoad(this);
         return;
+      }
+      if (isScript && (attrName === 'onload' || attrName === 'onerror')) {
+        const handlerSrc = String(value || '');
+        if ((blockedScripts && blockedScripts.has(this)) || LOADER_HANDLER_RE.test(handlerSrc)) {
+
+          return;
+        }
       }
       return Reflect.apply(nativeSetAttr, this, arguments);
     };
@@ -138,7 +158,7 @@
   if (typeof window.fetch === 'function') {
     const nativeFetch = window.fetch;
     const wrappedFetch = function fetch(input) {
-      if (matchesBlockedDomain(input)) {
+      if (matchesSpoofedRequest(input)) {
 
         return Promise.resolve(makeOkResponse());
       }
@@ -161,7 +181,7 @@
       const nativeOpen = xhrProto.open;
       const nativeSend = xhrProto.send;
       const wrappedOpen = function open(method, url) {
-        if (matchesBlockedDomain(url)) {
+        if (matchesSpoofedRequest(url)) {
           blockedXhr.set(this, String(url));
         } else {
           blockedXhr.delete(this);
@@ -205,7 +225,7 @@
     }
   }
 
-  const WATCHDOG_RE = /(negotiate_fail|content-loader|html-load|css-load|img-load|error-report|addLightScripts|allow ads)/i;
+  const WATCHDOG_RE = /(negotiate_fail|content-loader|html-load|css-load|img-load|error-report|addLightScripts|allow ads|peacefulparrot|_as_bfa_retry|as_req_v1|\.body\b[\s\S]{0,40}\.remove\()/i;
   const guardTimer = (name) => {
     const nativeFn = window[name];
     if (typeof nativeFn !== 'function') return;
