@@ -1,0 +1,6 @@
+{
+  "name": "Guardlet — Lightweight Scriptlet Builder",
+  "description": "Build, test, and export a minimal Manifest V3 browser extension that pairs with Pi-hole to silently stop anti-adblock confirm() popups with zero bloat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

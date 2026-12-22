@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-22",
+  "includeSubdomains": true,
+  "rules": [
+    {
+      "id": "natashaskitchen-confirm",
+      "label": "Natasha’s Kitchen adblock confirm",
+      "hostPattern": "natashaskitchen.com",
+      "kind": "confirm",
+      "matchMode": "contains",
+      "pattern": "Please allow ads on this site",
+      "returnValue": false,
+      "piholeRegex": "(\\.|^)content-loader\\.com$",
+      "enabled": true
+    },
+    {
+      "id": "natashaskitchen-flag",
+      "label": "Optional ad-loader flag shim",
+      "hostPattern": "natashaskitchen.com",
+      "kind": "globalFlag",
+      "matchMode": "contains",
+      "pattern": "canRunAds",
+      "returnValue": true,
+      "flagName": "canRunAds",
+      "flagValue": true,
+      "piholeRegex": "(\\.|^)content-loader\\.com$",
+      "enabled": false
+    },
+    {
+      "id": "generic-alert-template",
+      "label": "Optional alert() adblock variant",
+      "hostPattern": "natashaskitchen.com",
+      "kind": "alert",
+      "matchMode": "regex",
+      "pattern": "(disable|turn off).{0,24}ad\\s*block|allow ads",
+      "returnValue": true,
+      "piholeRegex": "(\\.|^)content-loader\\.com$",
+      "enabled": false
+    }
+  ]
+}

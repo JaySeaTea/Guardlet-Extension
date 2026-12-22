@@ -1,0 +1,249 @@
+import { useState } from 'react';
+import { ArrowRight, Download, FlaskConical, ShieldCheck, AlertTriangle, PanelTop } from 'lucide-react';
+import type { ExtensionConfig, GeneratedFile, ScriptletRule, TestCaseResult } from '../types/extension';
+import { getUniqueHosts } from '../utils/extensionLogic';
+import type { NavSection } from './Sidebar';
+
+interface OverviewViewProps {
+  rules: ScriptletRule[];
+  config: ExtensionConfig;
+  files: GeneratedFile[];
+  lastTestResults: TestCaseResult[] | null;
+  onNavigate: (section: NavSection) => void;
+  onRunTests: () => void;
+  onDownloadZip: () => void;
+}
+
+export function OverviewView({
+  rules,
+  config,
+  files,
+  lastTestResults,
+  onNavigate,
+  onRunTests,
+  onDownloadZip,
+}: OverviewViewProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const hosts = getUniqueHosts(rules);
+  const injectMinFile = files.find((f) => f.filename === 'inject.min.js');
+  const zipFiles = files.filter((f) => f.inZip);
+  const extensionBytes = zipFiles.reduce((sum, f) => sum + f.bytes, 0);
+  const passedCount = lastTestResults ? lastTestResults.filter((r) => r.passed).length : null;
+  const activeRules = rules.filter((r) => r.enabled);
+
+  return (
+    <div className="space-y-8">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        <section className="xl:col-span-7 bg-surface border border-line rounded-xl p-6 sm:p-8 flex flex-col justify-between">
+          <div>
+            <p className="text-xs font-medium text-accent">
+              Pi-hole companion · Manifest V3 · Zero background worker
+            </p>
+            <h1 className="mt-2.5 text-2xl sm:text-3xl font-semibold tracking-tight text-ink [text-wrap:balance]">
+              Stop anti-adblock confirm() popups without a heavy blocker
+            </h1>
+            <p className="mt-3 text-sm sm:text-base leading-relaxed text-ink-muted max-w-2xl">
+              Your Pi-hole rule blocks <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">(\.|^)content-loader\.com$</code> at DNS lookup, so the ad script never arrives. The page waits 15–20 seconds and fires a native <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">confirm()</code> dialog. Guardlet intercepts only that dialog in <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">MAIN</code> world at <code className="font-mono text-xs sm:text-sm bg-surface-elevated border border-line px-1.5 py-0.5 rounded text-ink">document_start</code>, with an on-demand toolbar popup and GitHub rule syncing.
+            </p>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onDownloadZip}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-[#0b1417] text-sm font-semibold hover:bg-accent-bright transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              Download Extension (.zip)
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('popup')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-line-strong bg-surface-elevated text-ink text-sm font-medium hover:border-accent-line hover:text-accent transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <PanelTop className="w-4 h-4 text-accent" aria-hidden="true" />
+              Popup &amp; GitHub Sync
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onRunTests();
+                onNavigate('tests');
+              }}
+              className="inline-flex items-center gap-1.5 px-2 py-2 text-sm font-medium text-accent hover:text-accent-bright whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+            >
+              <FlaskConical className="w-4 h-4" aria-hidden="true" />
+              Run tests
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+
+        <figure className="xl:col-span-5 bg-surface border border-line rounded-xl p-6 flex flex-col justify-between">
+          <div>
+            <p className="text-sm font-semibold text-ink">Captured browser popup</p>
+            <p className="text-xs text-ink-subtle mt-1">
+              natashaskitchen.com · Triggered after DNS block of content-loader.com
+            </p>
+          </div>
+
+          <div className="mt-4 rounded-xl overflow-hidden flex items-center justify-center">
+            {imgFailed ? (
+              <div className="p-6 text-left w-full text-ink bg-canvas border border-line rounded-xl">
+                <p className="text-sm font-semibold">natashaskitchen.com says</p>
+                <p className="text-xs text-ink-muted mt-2">
+                  Please allow ads on this site. Click OK to learn more.
+                </p>
+              </div>
+            ) : (
+              <img
+                src="/assets/aistudio/image_c36f491e.png"
+                alt="Browser confirmation dialog from natashaskitchen.com reading: Please allow ads on this site. Click OK to learn more."
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="w-full h-auto object-cover rounded-xl border border-line"
+              />
+            )}
+          </div>
+
+          <figcaption className="mt-4 text-xs leading-relaxed text-ink-muted">
+            Returning <code className="font-mono text-ink bg-surface-elevated border border-line px-1 py-0.5 rounded">false</code> mirrors clicking <strong>Cancel</strong> so the browser never navigates to the “learn more” whitelist prompt.
+          </figcaption>
+        </figure>
+      </div>
+
+      <section aria-label="Measured extension budget" className="grid grid-cols-2 lg:grid-cols-4 border border-line rounded-xl bg-surface divide-y lg:divide-y-0 lg:divide-x divide-line">
+        <div className="p-5">
+          <p className="text-xs text-ink-subtle">Total package size</p>
+          <p className="mt-1.5 text-2xl font-semibold text-ink font-mono tabular-nums">
+            {(extensionBytes / 1024).toFixed(2)} KB
+          </p>
+          <p className="mt-1 text-xs text-ink-subtle tabular-nums">
+            {zipFiles.length} files · inject {(injectMinFile?.bytes ?? 0).toLocaleString()} B min
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-ink-subtle">Install permissions</p>
+          <p className="mt-1.5 text-2xl font-semibold text-ink font-mono tabular-nums">
+            {config.includePopup ? '3 scoped' : '0'}
+          </p>
+          <p className="mt-1 text-xs text-ink-subtle">
+            {config.includePopup ? 'activeTab, scripting, storage' : 'No tabs, storage, or webRequest'}
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-ink-subtle">Active domains</p>
+          <p className="mt-1.5 text-2xl font-semibold text-ink font-mono tabular-nums">
+            {hosts.length}
+          </p>
+          <p className="mt-1 text-xs text-ink-subtle truncate">
+            {hosts.length > 0 ? hosts.join(', ') : 'No hosts enabled'}
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-ink-subtle">Background worker</p>
+          <p className="mt-1.5 text-2xl font-semibold text-ok font-mono tabular-nums">
+            None
+          </p>
+          <p className="mt-1 text-xs text-ink-subtle tabular-nums">
+            {passedCount !== null
+              ? `${passedCount} of ${lastTestResults?.length} tests passed`
+              : `${activeRules.length} active scriptlet rule${activeRules.length === 1 ? '' : 's'}`}
+          </p>
+        </div>
+      </section>
+
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-surface border border-line rounded-xl p-6">
+          <h2 className="text-base font-semibold text-ink">How the popup &amp; GitHub sync stay worker-free</h2>
+          <ol className="mt-4 space-y-4 text-sm text-ink-muted">
+            <li className="flex gap-3">
+              <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">01</span>
+              <div>
+                <p className="font-medium text-ink">On-demand toolbar popup (0 MB RAM idle)</p>
+                <p className="mt-0.5">Clicking the icon opens <code className="font-mono text-xs text-ink">popup.html</code> only for that moment. One click on <strong>Add domain</strong> asks Chrome for permission on that single host and saves it via <code className="font-mono text-xs text-ink">registerContentScripts()</code>.</p>
+              </div>
+            </li>
+            <li className="flex gap-3">
+              <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">02</span>
+              <div>
+                <p className="font-medium text-ink">GitHub repo updates without a new ZIP</p>
+                <p className="mt-0.5">Point your local extension folder at GitHub once. Pull changes via <code className="font-mono text-xs text-ink">./sync.sh</code> or <code className="font-mono text-xs text-ink">.\sync.ps1</code>, or click <strong>Sync from GitHub</strong> inside the popup to fetch raw <code className="font-mono text-xs text-ink">rules.json</code>.</p>
+              </div>
+            </li>
+            <li className="flex gap-3">
+              <span className="font-mono text-xs font-medium text-accent tabular-nums pt-0.5">03</span>
+              <div>
+                <p className="font-medium text-ink">DNS stays fast inside Pi-hole</p>
+                <p className="mt-0.5">Pi-hole blocks <code className="font-mono text-xs text-ink">content-loader.com</code> on your whole network while Guardlet silently resolves only the leftover first-party <code className="font-mono text-xs text-ink">confirm()</code> dialog.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div className="bg-surface border border-line rounded-xl p-6">
+          <h2 className="text-base font-semibold text-ink">Zero-bloat comparison</h2>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-line text-xs text-ink-subtle">
+                  <th className="py-2 pr-4 font-medium">Property</th>
+                  <th className="py-2 px-3 font-medium">Full blocker</th>
+                  <th className="py-2 pl-3 font-medium text-accent">Guardlet MV3</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line/60 text-ink-muted">
+                <tr>
+                  <td className="py-2.5 pr-4 text-ink font-medium">Network filtering</td>
+                  <td className="py-2.5 px-3 text-ink-subtle">50k–250k rules</td>
+                  <td className="py-2.5 pl-3 text-ink">Delegated to Pi-hole</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 text-ink font-medium">Service worker</td>
+                  <td className="py-2.5 px-3 text-ink-subtle">Persistent / event-driven</td>
+                  <td className="py-2.5 pl-3 text-ok">None</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 text-ink font-medium">Install host access</td>
+                  <td className="py-2.5 px-3 text-ink-subtle">All websites</td>
+                  <td className="py-2.5 pl-3 font-mono text-xs text-ink">
+                    {hosts.length} explicit domain{hosts.length === 1 ? '' : 's'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 text-ink font-medium">Add new sites</td>
+                  <td className="py-2.5 px-3 text-ink-subtle">Filter list updates</td>
+                  <td className="py-2.5 pl-3 text-ink">1-click toolbar popup</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 text-ink font-medium">Rule updates</td>
+                  <td className="py-2.5 px-3 text-ink-subtle">Background polling</td>
+                  <td className="py-2.5 pl-3 text-ink">GitHub pull / raw sync</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 pr-4 text-ink font-medium">Runtime overhead</td>
+                  <td className="py-2.5 px-3 text-ink-subtle">CSS + DOM + DNR</td>
+                  <td className="py-2.5 pl-3 text-ink">1 string check on dialog</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-4 flex items-center gap-2 text-xs text-ink-muted">
+            {config.includeSubdomains ? (
+              <>
+                <ShieldCheck className="w-4 h-4 text-ok shrink-0" aria-hidden="true" />
+                <span>Subdomain matching is enabled for <code className="font-mono text-ink">*.host</code> variants.</span>
+              </>
+            ) : (
+              <>
+                <AlertTriangle className="w-4 h-4 text-warn shrink-0" aria-hidden="true" />
+                <span>Exact hostname matching only — <code className="font-mono text-ink">www.</code> subdomains will be skipped.</span>
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

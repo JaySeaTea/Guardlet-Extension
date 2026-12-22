@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Guardlet Pi-hole Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="head">
+      <span class="brand">Guardlet</span>
+      <span class="meta">v1.1.0</span>
+    </header>
+
+    <section class="card">
+      <p class="label">Current site</p>
+      <p id="current-host" class="host">Reading tab…</p>
+      <p id="site-status" class="status">Checking rule scope…</p>
+      <div class="actions">
+        <button id="toggle-domain" class="btn-primary" type="button" disabled>Add domain</button>
+        <button id="reload-tab" class="btn-ghost" type="button" hidden>Reload tab</button>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-row">
+        <span class="label">Added via popup</span>
+        <span id="dynamic-count" class="count">0</span>
+      </div>
+      <ul id="domain-list" class="list"></ul>
+    </section>
+
+    <section class="section">
+      <label for="sync-url" class="label">GitHub raw rules.json URL</label>
+      <input id="sync-url" class="input" type="url" placeholder="https://raw.githubusercontent.com/user/repo/main/rules.json" value="" />
+      <div class="actions">
+        <button id="sync-github" class="btn-secondary" type="button">Sync from GitHub</button>
+      </div>
+      <p id="sync-status" class="hint">Pulls updates without reloading a ZIP.</p>
+    </section>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,1020 @@
+import type {
+  ExtensionConfig,
+  GeneratedFile,
+  GitHubSyncConfig,
+  PiholeCheckResult,
+  ScriptletRule,
+} from '../types/extension';
+
+export function normalizeDomain(input: string): string {
+  const trimmed = input.trim().toLowerCase();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/^\*\./, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
+}
+
+export function normalizeHostInput(input: string): string {
+  const trimmed = input.trim().toLowerCase();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
+}
+
+export function matchHost(hostname: string, hostPattern: string, includeSubdomains: boolean): boolean {
+  const cleanHost = normalizeHostInput(hostname);
+  const cleanPattern = normalizeDomain(hostPattern);
+  if (!cleanHost || !cleanPattern) return false;
+  if (cleanHost === cleanPattern) return true;
+  if (!includeSubdomains) return false;
+  return cleanHost.endsWith(`.${cleanPattern}`);
+}
+
+export function validatePiholeRegex(pattern: string, sampleDomain: string): PiholeCheckResult {
+  const normalizedDomain = normalizeHostInput(sampleDomain);
+  if (!pattern.trim()) {
+    return {
+      valid: false,
+      error: 'Enter a regular expression pattern.',
+      matches: false,
+      normalizedDomain,
+      pattern,
+    };
+  }
+  try {
+    const regex = new RegExp(pattern, 'i');
+    return {
+      valid: true,
+      matches: normalizedDomain ? regex.test(normalizedDomain) : false,
+      normalizedDomain,
+      pattern,
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      error: err instanceof Error ? err.message : 'Invalid regular expression.',
+      matches: false,
+      normalizedDomain,
+      pattern,
+    };
+  }
+}
+
+export function validateRulePattern(rule: Pick<ScriptletRule, 'kind' | 'matchMode' | 'pattern' | 'flagName'>): string | null {
+  if (rule.kind === 'globalFlag') {
+    const flag = (rule.flagName ?? rule.pattern).trim();
+    if (!flag) return 'Global property name is required.';
+    if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(flag)) {
+      return 'Property name must be a valid JavaScript identifier (e.g. canRunAds).';
+    }
+    return null;
+  }
+  if (!rule.pattern.trim()) {
+    return 'Match text or regex pattern is required.';
+  }
+  if (rule.matchMode === 'regex') {
+    try {
+      new RegExp(rule.pattern, 'i');
+    } catch (err) {
+      return err instanceof Error ? `Invalid regex: ${err.message}` : 'Invalid regular expression.';
+    }
+  }
+  return null;
+}
+
+export function validateGitHubConfig(github: GitHubSyncConfig): string | null {
+  const owner = github.owner.trim();
+  const repo = github.repo.trim();
+  const branch = github.branch.trim();
+  const rulesPath = github.rulesPath.trim();
+
+  if (!owner) return 'Enter your GitHub username or organization.';
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) {
+    return 'GitHub owner may only contain letters, numbers, and hyphens.';
+  }
+  if (!repo || !/^[A-Za-z0-9._-]+$/.test(repo)) {
+    return 'Enter a valid repository name (letters, numbers, dots, underscores, hyphens).';
+  }
+  if (!branch || !/^[A-Za-z0-9._/-]+$/.test(branch)) {
+    return 'Enter a valid branch name (for example main).';
+  }
+  if (!rulesPath || !rulesPath.endsWith('.json') || rulesPath.startsWith('/')) {
+    return 'Rules path must be a relative .json file path (for example rules.json).';
+  }
+  return null;
+}
+
+export function buildGitHubRawUrl(github: GitHubSyncConfig): string {
+  const owner = github.owner.trim();
+  const repo = github.repo.trim();
+  const branch = github.branch.trim() || 'main';
+  const rulesPath = (github.rulesPath.trim() || 'rules.json').replace(/^\/+/, '');
+  if (!owner || !repo) return '';
+  return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rulesPath}`;
+}
+
+export function buildGitHubRepoUrl(github: GitHubSyncConfig): string {
+  const owner = github.owner.trim();
+  const repo = github.repo.trim();
+  if (!owner || !repo) return '';
+  return `https://github.com/${owner}/${repo}`;
+}
+
+export function getUniqueHosts(rules: ScriptletRule[]): string[] {
+  const set = new Set<string>();
+  for (const rule of rules) {
+    if (!rule.enabled) continue;
+    const host = normalizeDomain(rule.hostPattern);
+    if (host) set.add(host);
+  }
+  return Array.from(set).sort();
+}
+
+export function getMatchPatterns(rules: ScriptletRule[], includeSubdomains: boolean): string[] {
+  const hosts = getUniqueHosts(rules);
+  const patterns: string[] = [];
+  for (const host of hosts) {
+    patterns.push(`https://${host}/*`);
+    if (includeSubdomains) {
+      patterns.push(`https://*.${host}/*`);
+    }
+  }
+  return patterns;
+}
+
+export function utf8ByteLength(str: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(str).length;
+  }
+  return Buffer.byteLength(str, 'utf8');
+}
+
+export function estimateGzipBytes(content: string): number {
+  const raw = utf8ByteLength(content);
+  if (raw === 0) return 0;
+  const uniqueTokens = new Set(content.split(/\s+|(?=[{}()[\],;:."'!?])/));
+  const ratio = Math.min(0.72, Math.max(0.38, 0.34 + uniqueTokens.size / Math.max(80, raw * 0.6)));
+  return Math.max(80, Math.round(raw * ratio));
+}
+
+function serializeRuleEntry(rule: ScriptletRule) {
+  const base = {
+    h: normalizeDomain(rule.hostPattern),
+    k: rule.kind,
+  };
+  if (rule.kind === 'globalFlag') {
+    return {
+      ...base,
+      f: (rule.flagName ?? rule.pattern).trim(),
+      v: rule.flagValue ?? rule.returnValue,
+    };
+  }
+  return {
+    ...base,
+    m: rule.matchMode,
+    p: rule.pattern,
+    r: rule.returnValue,
+  };
+}
+
+export function buildRulesJson(rules: ScriptletRule[], config: ExtensionConfig): string {
+  const payload = {
+    schemaVersion: 1,
+    updatedAt: new Date().toISOString().slice(0, 10),
+    includeSubdomains: config.includeSubdomains,
+    rules: rules.map((r) => ({
+      id: r.id,
+      label: r.label,
+      hostPattern: normalizeDomain(r.hostPattern),
+      kind: r.kind,
+      matchMode: r.matchMode,
+      pattern: r.pattern,
+      returnValue: r.returnValue,
+      ...(r.kind === 'globalFlag'
+        ? { flagName: (r.flagName ?? r.pattern).trim(), flagValue: r.flagValue ?? r.returnValue }
+        : {}),
+      ...(r.piholeRegex ? { piholeRegex: r.piholeRegex } : {}),
+      enabled: r.enabled,
+    })),
+  };
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+export function buildInjectScript(rules: ScriptletRule[], config: ExtensionConfig): string {
+  const activeRules = rules.filter((r) => r.enabled && !validateRulePattern(r));
+  const serialized = activeRules.map(serializeRuleEntry);
+  const hasConfirm = activeRules.some((r) => r.kind === 'confirm');
+  const hasAlert = activeRules.some((r) => r.kind === 'alert');
+  const hasFlag = activeRules.some((r) => r.kind === 'globalFlag');
+
+  const lines: string[] = [
+    `(() => {`,
+    `  'use strict';`,
+    `  const GUARD = Symbol.for('__guardlet_mv3_v1__');`,
+    `  if (window[GUARD]) return;`,
+    `  Object.defineProperty(window, GUARD, { value: true, configurable: false });`,
+    ``,
+    `  const RULES = ${JSON.stringify(serialized, null, 2).replace(/\n/g, '\n  ')};`,
+    `  const SUBDOMAINS = ${JSON.stringify(config.includeSubdomains)};`,
+    `  const host = (window.location && window.location.hostname || '').toLowerCase();`,
+    ``,
+    `  const hostMatches = (target) =>`,
+    `    host === target || (SUBDOMAINS && host.endsWith('.' + target));`,
+    ``,
+    `  const scoped = RULES.filter((rule) => hostMatches(rule.h)).map((rule) => ({`,
+    `    ...rule,`,
+    `    re: rule.k !== 'globalFlag' && rule.m === 'regex' ? new RegExp(rule.p, 'i') : null,`,
+    `    needle: rule.k !== 'globalFlag' && rule.m === 'contains' ? rule.p.toLowerCase() : '',`,
+    `  }));`,
+    `  if (scoped.length === 0) return;`,
+    ``,
+  ];
+
+  if (config.silentFallbackLog) {
+    lines.push(
+      `  const log = (kind, detail) => {`,
+      `    try { console.info('[Guardlet]', kind, detail); } catch (_) {}`,
+      `  };`,
+      ``
+    );
+  }
+
+  if (config.maskToString && (hasConfirm || hasAlert)) {
+    lines.push(
+      `  const maskNative = (fn, orig) => {`,
+      `    try {`,
+      `      const nativeStr = Function.prototype.toString.call(orig);`,
+      `      Object.defineProperty(fn, 'toString', {`,
+      `        value: () => nativeStr,`,
+      `        configurable: true,`,
+      `      });`,
+      `    } catch (_) {}`,
+      `    return fn;`,
+      `  };`,
+      ``
+    );
+  }
+
+  if (hasFlag) {
+    lines.push(
+      `  for (const rule of scoped) {`,
+      `    if (rule.k !== 'globalFlag' || !rule.f) continue;`,
+      `    try {`,
+      `      Object.defineProperty(window, rule.f, {`,
+      `        get: () => rule.v,`,
+      `        set: () => {},`,
+      `        configurable: true,`,
+      `      });`,
+      config.silentFallbackLog ? `      log('flag', rule.f + '=' + String(rule.v));` : '',
+      `    } catch (_) {}`,
+      `  }`,
+      ``
+    );
+  }
+
+  if (hasConfirm || hasAlert) {
+    lines.push(
+      `  const matchesMessage = (rule, message) => {`,
+      `    const text = String(message == null ? '' : message);`,
+      `    return rule.re ? rule.re.test(text) : text.toLowerCase().indexOf(rule.needle) !== -1;`,
+      `  };`,
+      ``
+    );
+  }
+
+  if (hasConfirm) {
+    lines.push(
+      `  const confirmRules = scoped.filter((rule) => rule.k === 'confirm');`,
+      `  if (confirmRules.length > 0 && typeof window.confirm === 'function') {`,
+      `    const nativeConfirm = window.confirm;`,
+      `    const wrappedConfirm = function confirm(message) {`,
+      `      for (let i = 0; i < confirmRules.length; i += 1) {`,
+      `        if (matchesMessage(confirmRules[i], message)) {`,
+      config.silentFallbackLog
+        ? `          log('confirm', 'suppressed -> ' + String(confirmRules[i].r));`
+        : '',
+      `          return confirmRules[i].r;`,
+      `        }`,
+      `      }`,
+      `      return Reflect.apply(nativeConfirm, this, arguments);`,
+      `    };`,
+      config.maskToString
+        ? `    maskNative(wrappedConfirm, nativeConfirm);`
+        : '',
+      `    Object.defineProperty(window, 'confirm', {`,
+      `      value: wrappedConfirm,`,
+      `      writable: true,`,
+      `      configurable: true,`,
+      `    });`,
+      `  }`,
+      ``
+    );
+  }
+
+  if (hasAlert) {
+    lines.push(
+      `  const alertRules = scoped.filter((rule) => rule.k === 'alert');`,
+      `  if (alertRules.length > 0 && typeof window.alert === 'function') {`,
+      `    const nativeAlert = window.alert;`,
+      `    const wrappedAlert = function alert(message) {`,
+      `      for (let i = 0; i < alertRules.length; i += 1) {`,
+      `        if (matchesMessage(alertRules[i], message)) {`,
+      config.silentFallbackLog ? `          log('alert', 'suppressed');` : '',
+      `          return undefined;`,
+      `        }`,
+      `      }`,
+      `      return Reflect.apply(nativeAlert, this, arguments);`,
+      `    };`,
+      config.maskToString ? `    maskNative(wrappedAlert, nativeAlert);` : '',
+      `    Object.defineProperty(window, 'alert', {`,
+      `      value: wrappedAlert,`,
+      `      writable: true,`,
+      `      configurable: true,`,
+      `    });`,
+      `  }`,
+      ``
+    );
+  }
+
+  lines.push(`})();`);
+
+  return lines.filter((line, idx, arr) => {
+    if (line === '' && arr[idx - 1] === '') return false;
+    return line !== '' || idx > 0;
+  }).join('\n') + '\n';
+}
+
+export function buildInjectDynamicScript(config: ExtensionConfig): string {
+  const lines = [
+    `(() => {`,
+    `  'use strict';`,
+    `  const GUARD = Symbol.for('__guardlet_mv3_v1__');`,
+    `  if (window[GUARD]) return;`,
+    `  Object.defineProperty(window, GUARD, { value: true, configurable: false });`,
+    ``,
+    `  const PATTERN = /(allow ads|disable.{0,20}ad\\s*block|pause.{0,20}ad\\s*block|turn off.{0,20}ad\\s*block|ad\\s*blocker\\s*detected)/i;`,
+    `  if (typeof window.confirm === 'function') {`,
+    `    const nativeConfirm = window.confirm;`,
+    `    const wrapped = function confirm(message) {`,
+    `      const text = String(message == null ? '' : message);`,
+    `      if (PATTERN.test(text)) {`,
+    config.silentFallbackLog ? `        try { console.info('[Guardlet]', 'dynamic confirm suppressed'); } catch (_) {}` : '',
+    `        return false;`,
+    `      }`,
+    `      return Reflect.apply(nativeConfirm, this, arguments);`,
+    `    };`,
+    config.maskToString
+      ? `    try { const s = Function.prototype.toString.call(nativeConfirm); Object.defineProperty(wrapped, 'toString', { value: () => s, configurable: true }); } catch (_) {}`
+      : '',
+    `    Object.defineProperty(window, 'confirm', { value: wrapped, writable: true, configurable: true });`,
+    `  }`,
+    `})();`,
+    ``,
+  ];
+  return lines.filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n');
+}
+
+export function buildPopupHtml(config: ExtensionConfig): string {
+  const rawUrl = config.github.autoIncludeRepoUrlInPopup ? buildGitHubRawUrl(config.github) : '';
+  return [
+    `<!doctype html>`,
+    `<html lang="en">`,
+    `<head>`,
+    `  <meta charset="UTF-8" />`,
+    `  <title>${config.name}</title>`,
+    `  <link rel="stylesheet" href="popup.css" />`,
+    `</head>`,
+    `<body>`,
+    `  <main class="shell">`,
+    `    <header class="head">`,
+    `      <span class="brand">Guardlet</span>`,
+    `      <span class="meta">v${config.version}</span>`,
+    `    </header>`,
+    ``,
+    `    <section class="card">`,
+    `      <p class="label">Current site</p>`,
+    `      <p id="current-host" class="host">Reading tab…</p>`,
+    `      <p id="site-status" class="status">Checking rule scope…</p>`,
+    `      <div class="actions">`,
+    `        <button id="toggle-domain" class="btn-primary" type="button" disabled>Add domain</button>`,
+    `        <button id="reload-tab" class="btn-ghost" type="button" hidden>Reload tab</button>`,
+    `      </div>`,
+    `    </section>`,
+    ``,
+    `    <section class="section">`,
+    `      <div class="section-row">`,
+    `        <span class="label">Added via popup</span>`,
+    `        <span id="dynamic-count" class="count">0</span>`,
+    `      </div>`,
+    `      <ul id="domain-list" class="list"></ul>`,
+    `    </section>`,
+    ``,
+    `    <section class="section">`,
+    `      <label for="sync-url" class="label">GitHub raw rules.json URL</label>`,
+    `      <input id="sync-url" class="input" type="url" placeholder="https://raw.githubusercontent.com/user/repo/main/rules.json" value="${rawUrl}" />`,
+    `      <div class="actions">`,
+    `        <button id="sync-github" class="btn-secondary" type="button">Sync from GitHub</button>`,
+    `      </div>`,
+    `      <p id="sync-status" class="hint">Pulls updates without reloading a ZIP.</p>`,
+    `    </section>`,
+    `  </main>`,
+    `  <script src="popup.js"></script>`,
+    `</body>`,
+    `</html>`,
+    ``,
+  ].join('\n');
+}
+
+export function buildPopupCss(): string {
+  return [
+    `:root {`,
+    `  color-scheme: dark;`,
+    `  --bg: #0e1116;`,
+    `  --surface: #151a22;`,
+    `  --elevated: #1c222c;`,
+    `  --line: #28303d;`,
+    `  --ink: #e6edf3;`,
+    `  --muted: #9ba6b2;`,
+    `  --accent: #7cc4ca;`,
+    `  --accent-hover: #9fd6da;`,
+    `  --accent-bg: #192b2f;`,
+    `  --ok: #86c7a3;`,
+    `  --warn: #dec07c;`,
+    `  --err: #e08b8b;`,
+    `}`,
+    `* { box-sizing: border-box; margin: 0; padding: 0; }`,
+    `body {`,
+    `  width: 320px;`,
+    `  background: var(--bg);`,
+    `  color: var(--ink);`,
+    `  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;`,
+    `  font-size: 13px;`,
+    `  line-height: 1.45;`,
+    `}`,
+    `.shell { padding: 14px; display: flex; flex-direction: column; gap: 12px; }`,
+    `.head { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid var(--line); }`,
+    `.brand { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }`,
+    `.meta { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); }`,
+    `.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }`,
+    `.section { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }`,
+    `.section-row { display: flex; justify-content: space-between; align-items: center; }`,
+    `.label { font-size: 11px; font-weight: 500; color: var(--muted); }`,
+    `.count { font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent); }`,
+    `.host { margin-top: 3px; font-family: ui-monospace, monospace; font-size: 13px; font-weight: 600; color: var(--ink); word-break: break-all; }`,
+    `.status { margin-top: 4px; font-size: 12px; color: var(--muted); }`,
+    `.status.ok { color: var(--ok); }`,
+    `.status.warn { color: var(--warn); }`,
+    `.status.err { color: var(--err); }`,
+    `.actions { margin-top: 10px; display: flex; gap: 8px; }`,
+    `button {`,
+    `  cursor: pointer; border-radius: 7px; font-size: 12px; font-weight: 600;`,
+    `  padding: 7px 12px; transition: background 140ms ease, border-color 140ms ease;`,
+    `}`,
+    `button:disabled { opacity: 0.45; cursor: not-allowed; }`,
+    `.btn-primary { flex: 1; background: var(--accent); color: #0b1417; border: 1px solid var(--accent); }`,
+    `.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }`,
+    `.btn-secondary { flex: 1; background: var(--accent-bg); color: var(--accent); border: 1px solid #34565d; }`,
+    `.btn-secondary:hover:not(:disabled) { background: #21373c; }`,
+    `.btn-ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }`,
+    `.btn-ghost:hover:not(:disabled) { background: var(--elevated); }`,
+    `.input {`,
+    `  width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);`,
+    `  background: var(--elevated); color: var(--ink); font-family: ui-monospace, monospace; font-size: 11px;`,
+    `}`,
+    `.input:focus { outline: none; border-color: var(--accent); }`,
+    `.list { list-style: none; display: flex; flex-direction: column; gap: 4px; max-height: 112px; overflow-y: auto; }`,
+    `.list li {`,
+    `  display: flex; align-items: center; justify-content: space-between; gap: 8px;`,
+    `  padding: 5px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px;`,
+    `  font-family: ui-monospace, monospace; font-size: 11px;`,
+    `}`,
+    `.remove-btn { padding: 2px 6px; font-size: 11px; background: transparent; color: var(--muted); border: 1px solid transparent; }`,
+    `.remove-btn:hover { color: var(--err); border-color: #513235; }`,
+    `.hint { font-size: 11px; color: var(--muted); }`,
+    `.hint.ok { color: var(--ok); }`,
+    `.hint.err { color: var(--err); }`,
+    ``,
+  ].join('\n');
+}
+
+export function buildPopupJs(rules: ScriptletRule[], config: ExtensionConfig): string {
+  const staticHosts = getUniqueHosts(rules);
+  const defaultRawUrl = config.github.autoIncludeRepoUrlInPopup ? buildGitHubRawUrl(config.github) : '';
+
+  return [
+    `(() => {`,
+    `  'use strict';`,
+    `  const STATIC_HOSTS = ${JSON.stringify(staticHosts)};`,
+    `  const SUBDOMAINS = ${JSON.stringify(config.includeSubdomains)};`,
+    `  const DEFAULT_SYNC_URL = ${JSON.stringify(defaultRawUrl)};`,
+    `  const STORAGE_KEY = 'guardlet_dynamic_hosts';`,
+    `  const SYNC_URL_KEY = 'guardlet_sync_url';`,
+    `  const SCRIPT_PREFIX = 'guardlet-dyn-';`,
+    ``,
+    `  const hostEl = document.getElementById('current-host');`,
+    `  const statusEl = document.getElementById('site-status');`,
+    `  const toggleBtn = document.getElementById('toggle-domain');`,
+    `  const reloadBtn = document.getElementById('reload-tab');`,
+    `  const countEl = document.getElementById('dynamic-count');`,
+    `  const listEl = document.getElementById('domain-list');`,
+    `  const syncInput = document.getElementById('sync-url');`,
+    `  const syncBtn = document.getElementById('sync-github');`,
+    `  const syncStatusEl = document.getElementById('sync-status');`,
+    ``,
+    `  let activeTabId = null;`,
+    `  let activeHost = '';`,
+    `  let dynamicHosts = [];`,
+    ``,
+    `  const normalizeHost = (value) =>`,
+    `    String(value || '').trim().toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/^\\*\\./, '').replace(/\\/.*$/, '').replace(/:\\d+$/, '');`,
+    ``,
+    `  const scriptIdFor = (host) => SCRIPT_PREFIX + host.replace(/[^a-z0-9]/g, '_');`,
+    ``,
+    `  const patternsFor = (host) => SUBDOMAINS ? ['https://' + host + '/*', 'https://*.' + host + '/*'] : ['https://' + host + '/*'];`,
+    ``,
+    `  const isCoveredBy = (host, list) => list.some((target) => host === target || (SUBDOMAINS && host.endsWith('.' + target)));`,
+    ``,
+    `  async function registerHost(host) {`,
+    `    const id = scriptIdFor(host);`,
+    `    try { await chrome.scripting.unregisterContentScripts({ ids: [id] }); } catch (_) {}`,
+    `    await chrome.scripting.registerContentScripts([{`,
+    `      id,`,
+    `      matches: patternsFor(host),`,
+    `      js: ['inject-dynamic.js'],`,
+    `      runAt: 'document_start',`,
+    `      world: 'MAIN',`,
+    `      allFrames: false,`,
+    `      persistAcrossSessions: true,`,
+    `    }]);`,
+    `  }`,
+    ``,
+    `  async function unregisterHost(host) {`,
+    `    try { await chrome.scripting.unregisterContentScripts({ ids: [scriptIdFor(host)] }); } catch (_) {}`,
+    `  }`,
+    ``,
+    `  async function saveDynamicHosts(next) {`,
+    `    dynamicHosts = Array.from(new Set(next)).sort();`,
+    `    await chrome.storage.local.set({ [STORAGE_KEY]: dynamicHosts });`,
+    `    render();`,
+    `  }`,
+    ``,
+    `  function render() {`,
+    `    countEl.textContent = String(dynamicHosts.length);`,
+    `    listEl.innerHTML = '';`,
+    `    if (dynamicHosts.length === 0) {`,
+    `      const li = document.createElement('li');`,
+    `      li.style.color = '#768390';`,
+    `      li.textContent = 'No popup-added domains yet';`,
+    `      listEl.appendChild(li);`,
+    `    } else {`,
+    `      for (const host of dynamicHosts) {`,
+    `        const li = document.createElement('li');`,
+    `        const span = document.createElement('span');`,
+    `        span.textContent = host;`,
+    `        const btn = document.createElement('button');`,
+    `        btn.className = 'remove-btn';`,
+    `        btn.type = 'button';`,
+    `        btn.textContent = 'Remove';`,
+    `        btn.addEventListener('click', async () => {`,
+    `          await unregisterHost(host);`,
+    `          await saveDynamicHosts(dynamicHosts.filter((h) => h !== host));`,
+    `        });`,
+    `        li.appendChild(span);`,
+    `        li.appendChild(btn);`,
+    `        listEl.appendChild(li);`,
+    `      }`,
+    `    }`,
+    ``,
+    `    if (!activeHost) {`,
+    `      hostEl.textContent = 'Unsupported page';`,
+    `      statusEl.textContent = 'Open an https:// site to add it.';`,
+    `      statusEl.className = 'status';`,
+    `      toggleBtn.disabled = true;`,
+    `      toggleBtn.textContent = 'Add domain';`,
+    `      return;`,
+    `    }`,
+    ``,
+    `    hostEl.textContent = activeHost;`,
+    `    if (isCoveredBy(activeHost, STATIC_HOSTS)) {`,
+    `      statusEl.textContent = 'Protected by manifest.json rule';`,
+    `      statusEl.className = 'status ok';`,
+    `      toggleBtn.disabled = true;`,
+    `      toggleBtn.textContent = 'Built-in rule active';`,
+    `    } else if (isCoveredBy(activeHost, dynamicHosts)) {`,
+    `      statusEl.textContent = 'Protected via toolbar rule';`,
+    `      statusEl.className = 'status ok';`,
+    `      toggleBtn.disabled = false;`,
+    `      toggleBtn.textContent = 'Remove domain';`,
+    `    } else {`,
+    `      statusEl.textContent = 'Not yet covered by Guardlet';`,
+    `      statusEl.className = 'status warn';`,
+    `      toggleBtn.disabled = false;`,
+    `      toggleBtn.textContent = 'Add domain';`,
+    `    }`,
+    `  }`,
+    ``,
+    `  toggleBtn.addEventListener('click', async () => {`,
+    `    if (!activeHost) return;`,
+    `    if (dynamicHosts.includes(activeHost)) {`,
+    `      await unregisterHost(activeHost);`,
+    `      await saveDynamicHosts(dynamicHosts.filter((h) => h !== activeHost));`,
+    `      reloadBtn.hidden = false;`,
+    `      return;`,
+    `    }`,
+    `    const origins = patternsFor(activeHost);`,
+    `    const granted = await chrome.permissions.request({ origins });`,
+    `    if (!granted) {`,
+    `      statusEl.textContent = 'Permission cancelled by browser.';`,
+    `      statusEl.className = 'status err';`,
+    `      return;`,
+    `    }`,
+    `    await registerHost(activeHost);`,
+    `    await saveDynamicHosts([...dynamicHosts, activeHost]);`,
+    `    reloadBtn.hidden = false;`,
+    `  });`,
+    ``,
+    `  reloadBtn.addEventListener('click', async () => {`,
+    `    if (activeTabId != null) await chrome.tabs.reload(activeTabId);`,
+    `    window.close();`,
+    `  });`,
+    ``,
+    `  syncBtn.addEventListener('click', async () => {`,
+    `    const url = syncInput.value.trim();`,
+    `    if (!url.startsWith('https://')) {`,
+    `      syncStatusEl.textContent = 'Enter a valid https:// raw GitHub URL.';`,
+    `      syncStatusEl.className = 'hint err';`,
+    `      return;`,
+    `    }`,
+    `    await chrome.storage.local.set({ [SYNC_URL_KEY]: url });`,
+    `    syncStatusEl.textContent = 'Fetching rules.json…';`,
+    `    syncStatusEl.className = 'hint';`,
+    `    try {`,
+    `      const res = await fetch(url, { cache: 'no-store' });`,
+    `      if (!res.ok) throw new Error('HTTP ' + res.status);`,
+    `      const data = await res.json();`,
+    `      const remoteHosts = (Array.isArray(data.rules) ? data.rules : [])`,
+    `        .filter((r) => r && r.enabled !== false && r.hostPattern)`,
+    `        .map((r) => normalizeHost(r.hostPattern))`,
+    `        .filter((h) => h && !isCoveredBy(h, STATIC_HOSTS));`,
+    `      const origins = Array.from(new Set(remoteHosts.flatMap(patternsFor)));`,
+    `      if (origins.length > 0) {`,
+    `        const granted = await chrome.permissions.request({ origins });`,
+    `        if (!granted) {`,
+    `          syncStatusEl.textContent = 'Site permission declined; sync stopped.';`,
+    `          syncStatusEl.className = 'hint err';`,
+    `          return;`,
+    `        }`,
+    `      }`,
+    `      for (const oldHost of dynamicHosts) {`,
+    `        if (!remoteHosts.includes(oldHost)) await unregisterHost(oldHost);`,
+    `      }`,
+    `      for (const host of remoteHosts) await registerHost(host);`,
+    `      await saveDynamicHosts(remoteHosts);`,
+    `      syncStatusEl.textContent = 'Synced ' + remoteHosts.length + ' dynamic domain(s) from GitHub.';`,
+    `      syncStatusEl.className = 'hint ok';`,
+    `    } catch (err) {`,
+    `      syncStatusEl.textContent = 'Sync failed: ' + (err && err.message ? err.message : 'network error');`,
+    `      syncStatusEl.className = 'hint err';`,
+    `    }`,
+    `  });`,
+    ``,
+    `  async function init() {`,
+    `    const stored = await chrome.storage.local.get([STORAGE_KEY, SYNC_URL_KEY]);`,
+    `    dynamicHosts = Array.isArray(stored[STORAGE_KEY]) ? stored[STORAGE_KEY] : [];`,
+    `    syncInput.value = stored[SYNC_URL_KEY] || DEFAULT_SYNC_URL;`,
+    `    try {`,
+    `      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });`,
+    `      if (tab && tab.url && tab.url.startsWith('https://')) {`,
+    `        activeTabId = tab.id;`,
+    `        activeHost = normalizeHost(new URL(tab.url).hostname);`,
+    `      }`,
+    `    } catch (_) {}`,
+    `    render();`,
+    `  }`,
+    ``,
+    `  init();`,
+    `})();`,
+    ``,
+  ].join('\n');
+}
+
+export function buildSyncShellScript(config: ExtensionConfig): string {
+  const branch = config.github.branch.trim() || 'main';
+  return [
+    `#!/usr/bin/env bash`,
+    `set -euo pipefail`,
+    ``,
+    `# Pull latest Guardlet extension rules from GitHub without downloading a new ZIP.`,
+    `if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
+    `  echo "This folder is not inside a git repo yet. Follow the GitHub setup commands in README.md."`,
+    `  exit 1`,
+    `fi`,
+    ``,
+    `git pull --ff-only origin ${branch}`,
+    `echo ""`,
+    `echo "Updated to $(git rev-parse --short HEAD). Open chrome://extensions and click Reload on Guardlet."`,
+    ``,
+  ].join('\n');
+}
+
+export function buildSyncPowerShellScript(config: ExtensionConfig): string {
+  const branch = config.github.branch.trim() || 'main';
+  return [
+    `# Pull latest Guardlet extension rules from GitHub without downloading a new ZIP.`,
+    `git rev-parse --is-inside-work-tree *> $null`,
+    `if ($LASTEXITCODE -ne 0) {`,
+    `  Write-Host "This folder is not inside a git repo yet. Follow the GitHub setup commands in README.md." -ForegroundColor Yellow`,
+    `  exit 1`,
+    `}`,
+    ``,
+    `git pull --ff-only origin ${branch}`,
+    `if ($LASTEXITCODE -eq 0) {`,
+    `  $rev = git rev-parse --short HEAD`,
+    `  Write-Host "Updated to $rev. Open chrome://extensions and click Reload on Guardlet." -ForegroundColor Cyan`,
+    `}`,
+    ``,
+  ].join('\n');
+}
+
+export function buildGitignore(): string {
+  return [
+    `.DS_Store`,
+    `Thumbs.db`,
+    `*.zip`,
+    `*.log`,
+    ``,
+  ].join('\n');
+}
+
+export function minifyScript(source: string): string {
+  return source
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join(' ')
+    .replace(/\s*([{}();,=?:])\s*/g, '$1')
+    .replace(/\b(const|let|var|return|new|typeof|for|if|of|function)\b(?=[^\s])/g, '$1 ')
+    .replace(/;\s*}/g, '}')
+    .trim();
+}
+
+export function buildManifestJson(rules: ScriptletRule[], config: ExtensionConfig): string {
+  const matchPatterns = getMatchPatterns(rules, config.includeSubdomains);
+  const manifest: Record<string, unknown> = {
+    manifest_version: 3,
+    name: config.name,
+    version: config.version,
+    description: config.description,
+  };
+
+  if (config.includePopup) {
+    manifest.action = {
+      default_title: 'Guardlet — Add domain or sync rules',
+      default_popup: 'popup.html',
+    };
+    manifest.permissions = ['activeTab', 'scripting', 'storage'];
+    manifest.optional_host_permissions = ['https://*/*'];
+  }
+
+  manifest.content_scripts =
+    matchPatterns.length > 0
+      ? [
+          {
+            matches: matchPatterns,
+            js: ['inject.js'],
+            run_at: 'document_start',
+            world: 'MAIN',
+            all_frames: false,
+          },
+        ]
+      : [];
+
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+export function buildUserscript(rules: ScriptletRule[], config: ExtensionConfig): string {
+  const matchPatterns = getMatchPatterns(rules, config.includeSubdomains);
+  const headerLines = [
+    '// ==UserScript==',
+    `// @name         ${config.name}`,
+    `// @version      ${config.version}`,
+    `// @description  ${config.description}`,
+    ...matchPatterns.map((m) => `// @match        ${m}`),
+    '// @run-at       document-start',
+    '// @grant        none',
+    '// @inject-into  page',
+    '// ==/UserScript==',
+    '',
+  ];
+  return headerLines.join('\n') + buildInjectScript(rules, config);
+}
+
+export function buildReadme(rules: ScriptletRule[], config: ExtensionConfig): string {
+  const hosts = getUniqueHosts(rules);
+  const piholeRules = Array.from(
+    new Set(rules.filter((r) => r.enabled && r.piholeRegex?.trim()).map((r) => r.piholeRegex!.trim()))
+  );
+  const repoUrl = buildGitHubRepoUrl(config.github) || 'https://github.com/<your-user>/guardlet-extension';
+  const rawUrl = buildGitHubRawUrl(config.github) || 'https://raw.githubusercontent.com/<your-user>/guardlet-extension/main/rules.json';
+  const branch = config.github.branch.trim() || 'main';
+
+  return [
+    `# ${config.name}`,
+    '',
+    'A minimal Manifest V3 browser extension designed to run alongside Pi-hole.',
+    'It injects a small `MAIN`-world scriptlet strictly on your chosen domains at `document_start`, with **zero background service worker**.',
+    '',
+    '## Included features',
+    '- No background service worker (`background` field omitted)',
+    '- No `<all_urls>` permission requested at install time',
+    config.includePopup
+      ? '- On-demand toolbar popup (`popup.html`) with one-click **Add domain** using `activeTab`, `scripting`, and optional per-host permissions'
+      : '- Pure static content-script build (zero declared permissions)',
+    '- Canonical `rules.json` file for GitHub-based syncing without re-downloading ZIP files',
+    `- Built-in static domains: ${hosts.length > 0 ? hosts.join(', ') : '(add a host rule first)'}`,
+    '',
+    '## First-time install in Chrome, Edge, or Brave',
+    '1. Unzip this folder to a permanent directory (for example `~/Extensions/guardlet-extension`).',
+    '2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).',
+    '3. Enable **Developer mode** in the top-right corner.',
+    '4. Click **Load unpacked** and select the folder.',
+    '',
+    '## Sync with GitHub (never download a ZIP again)',
+    '1. Create an empty GitHub repository named `guardlet-extension`.',
+    '2. Initialize this folder once:',
+    '```bash',
+    'git init',
+    'git add .',
+    'git commit -m "Initial Guardlet extension"',
+    `git branch -M ${branch}`,
+    `git remote add origin ${repoUrl}.git`,
+    `git push -u origin ${branch}`,
+    '```',
+    '3. Whenever you update `rules.json` or scripts on GitHub:',
+    '   - **Option A (local repo sync):** run `./sync.sh` (macOS/Linux) or `.\\sync.ps1` (Windows), then click Reload in `chrome://extensions`.',
+    `   - **Option B (popup raw sync):** click the Guardlet toolbar icon and click **Sync from GitHub** pointing to \`${rawUrl}\`.`,
+    '',
+    '## Companion Pi-hole Regex Deny Rules',
+    piholeRules.length > 0
+      ? piholeRules.map((rx) => `- \`${rx}\``).join('\n')
+      : '- Add your Pi-hole regex rule inside Domains -> Regex deny.',
+    '',
+  ].join('\n');
+}
+
+export function buildGeneratedFiles(
+  rules: ScriptletRule[],
+  config: ExtensionConfig
+): GeneratedFile[] {
+  const manifestContent = buildManifestJson(rules, config);
+  const injectContent = buildInjectScript(rules, config);
+  const injectMinContent = minifyScript(injectContent);
+  const rulesJsonContent = buildRulesJson(rules, config);
+  const userscriptContent = buildUserscript(rules, config);
+  const readmeContent = buildReadme(rules, config);
+  const gitignoreContent = buildGitignore();
+  const syncShContent = buildSyncShellScript(config);
+  const syncPs1Content = buildSyncPowerShellScript(config);
+
+  const files: GeneratedFile[] = [
+    {
+      filename: 'manifest.json',
+      language: 'json',
+      content: manifestContent,
+      bytes: utf8ByteLength(manifestContent),
+      gzipEstimateBytes: estimateGzipBytes(manifestContent),
+      summary: config.includePopup
+        ? 'MV3 declaration with toolbar popup, optional per-domain host permissions, and zero background worker.'
+        : 'MV3 declaration scoping MAIN-world injection strictly to your target domains.',
+      inZip: true,
+    },
+    {
+      filename: 'inject.js',
+      language: 'javascript',
+      content: injectContent,
+      bytes: utf8ByteLength(injectContent),
+      gzipEstimateBytes: estimateGzipBytes(injectContent),
+      summary: 'Static document_start scriptlet with idempotency guard and Reflect.apply passthrough.',
+      inZip: true,
+    },
+    {
+      filename: 'rules.json',
+      language: 'json',
+      content: rulesJsonContent,
+      bytes: utf8ByteLength(rulesJsonContent),
+      gzipEstimateBytes: estimateGzipBytes(rulesJsonContent),
+      summary: 'Canonical rule list synced with GitHub (raw URL and local git pull).',
+      inZip: true,
+    },
+  ];
+
+  if (config.includePopup) {
+    const dynamicContent = buildInjectDynamicScript(config);
+    const popupHtml = buildPopupHtml(config);
+    const popupCss = buildPopupCss();
+    const popupJs = buildPopupJs(rules, config);
+
+    files.push(
+      {
+        filename: 'inject-dynamic.js',
+        language: 'javascript',
+        content: dynamicContent,
+        bytes: utf8ByteLength(dynamicContent),
+        gzipEstimateBytes: estimateGzipBytes(dynamicContent),
+        summary: 'Tiny MAIN-world script registered per domain when you click Add domain in the popup.',
+        inZip: true,
+      },
+      {
+        filename: 'popup.html',
+        language: 'html',
+        content: popupHtml,
+        bytes: utf8ByteLength(popupHtml),
+        gzipEstimateBytes: estimateGzipBytes(popupHtml),
+        summary: 'On-demand Chrome toolbar popup markup (0 MB RAM when closed).',
+        inZip: true,
+      },
+      {
+        filename: 'popup.css',
+        language: 'css',
+        content: popupCss,
+        bytes: utf8ByteLength(popupCss),
+        gzipEstimateBytes: estimateGzipBytes(popupCss),
+        summary: 'Native dark theme styling with frosted cyan highlights.',
+        inZip: true,
+      },
+      {
+        filename: 'popup.js',
+        language: 'javascript',
+        content: popupJs,
+        bytes: utf8ByteLength(popupJs),
+        gzipEstimateBytes: estimateGzipBytes(popupJs),
+        summary: 'Handles one-click Add/Remove domain permissions, dynamic registration, and GitHub raw sync.',
+        inZip: true,
+      }
+    );
+  }
+
+  files.push(
+    {
+      filename: 'sync.sh',
+      language: 'shell',
+      content: syncShContent,
+      bytes: utf8ByteLength(syncShContent),
+      gzipEstimateBytes: estimateGzipBytes(syncShContent),
+      summary: 'macOS / Linux helper script to fast-forward your local extension repo from GitHub.',
+      inZip: true,
+    },
+    {
+      filename: 'sync.ps1',
+      language: 'shell',
+      content: syncPs1Content,
+      bytes: utf8ByteLength(syncPs1Content),
+      gzipEstimateBytes: estimateGzipBytes(syncPs1Content),
+      summary: 'Windows PowerShell helper script to pull updates from GitHub.',
+      inZip: true,
+    },
+    {
+      filename: '.gitignore',
+      language: 'shell',
+      content: gitignoreContent,
+      bytes: utf8ByteLength(gitignoreContent),
+      gzipEstimateBytes: estimateGzipBytes(gitignoreContent),
+      summary: 'Keeps OS metadata and zip archives out of your GitHub repository.',
+      inZip: true,
+    },
+    {
+      filename: 'README.md',
+      language: 'markdown',
+      content: readmeContent,
+      bytes: utf8ByteLength(readmeContent),
+      gzipEstimateBytes: estimateGzipBytes(readmeContent),
+      summary: 'Install guide, GitHub sync commands, and Pi-hole regex list.',
+      inZip: true,
+    },
+    {
+      filename: 'inject.min.js',
+      language: 'javascript',
+      content: injectMinContent,
+      bytes: utf8ByteLength(injectMinContent),
+      gzipEstimateBytes: estimateGzipBytes(injectMinContent),
+      summary: 'Whitespace-stripped reference copy showing raw runtime scriptlet size.',
+      inZip: false,
+    },
+    {
+      filename: 'guardlet.user.js',
+      language: 'javascript',
+      content: userscriptContent,
+      bytes: utf8ByteLength(userscriptContent),
+      gzipEstimateBytes: estimateGzipBytes(userscriptContent),
+      summary: 'Alternative single-file userscript for Firefox, Safari Userscripts, or Violentmonkey.',
+      inZip: false,
+    }
+  );
+
+  return files;
+}
