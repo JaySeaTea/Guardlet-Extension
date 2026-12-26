@@ -15,6 +15,9 @@
   let activeTabId = null;
   let activeHost = '';
   let dynamicHosts = [];
+  let inactiveHosts = new Set();
+  let repairedHosts = new Set();
+  let lastError = '';
 
   const normalizeHost = (value) =>
     String(value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/^\*\./, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
@@ -24,6 +27,27 @@
   const patternsFor = (host) => SUBDOMAINS ? ['https://' + host + '/*', 'https://*.' + host + '/*'] : ['https://' + host + '/*'];
 
   const isCoveredBy = (host, list) => list.some((target) => host === target || (SUBDOMAINS && host.endsWith('.' + target)));
+
+  async function getRegisteredIds() {
+    if (!chrome.scripting || typeof chrome.scripting.getRegisteredContentScripts !== 'function') {
+      return null;
+    }
+    try {
+      const list = await chrome.scripting.getRegisteredContentScripts();
+      return new Set((list || []).map((entry) => entry.id));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function hasOriginPermission(host) {
+    if (!chrome.permissions || typeof chrome.permissions.contains !== 'function') return false;
+    try {
+      return Boolean(await chrome.permissions.contains({ origins: patternsFor(host) }));
+    } catch (_) {
+      return false;
+    }
+  }
 
   async function registerHost(host) {
     const id = scriptIdFor(host);
@@ -37,6 +61,10 @@
       allFrames: false,
       persistAcrossSessions: true,
     }]);
+    const ids = await getRegisteredIds();
+    if (ids && !ids.has(id)) {
+      throw new Error('Browser did not persist script registration.');
+    }
   }
 
   async function unregisterHost(host) {
@@ -47,6 +75,27 @@
     dynamicHosts = Array.from(new Set(next)).sort();
     await chrome.storage.local.set({ [STORAGE_KEY]: dynamicHosts });
     render();
+  }
+
+  async function verifyAndRepairRegistrations() {
+    inactiveHosts = new Set();
+    repairedHosts = new Set();
+    const registeredIds = await getRegisteredIds();
+    if (!registeredIds) return;
+    for (const host of dynamicHosts) {
+      const id = scriptIdFor(host);
+      if (registeredIds.has(id)) continue;
+      const permitted = await hasOriginPermission(host);
+      if (permitted) {
+        try {
+          await registerHost(host);
+          registeredIds.add(id);
+          repairedHosts.add(host);
+          continue;
+        } catch (_) {}
+      }
+      inactiveHosts.add(host);
+    }
   }
 
   function render() {
@@ -60,17 +109,28 @@
     } else {
       for (const host of dynamicHosts) {
         const li = document.createElement('li');
+        const row = document.createElement('span');
+        row.className = 'host-row';
         const span = document.createElement('span');
         span.textContent = host;
+        row.appendChild(span);
+        if (inactiveHosts.has(host)) {
+          const badge = document.createElement('span');
+          badge.className = 'badge-warn';
+          badge.textContent = 'inactive';
+          row.appendChild(badge);
+        }
         const btn = document.createElement('button');
         btn.className = 'remove-btn';
         btn.type = 'button';
         btn.textContent = 'Remove';
         btn.addEventListener('click', async () => {
           await unregisterHost(host);
+          inactiveHosts.delete(host);
+          repairedHosts.delete(host);
           await saveDynamicHosts(dynamicHosts.filter((h) => h !== host));
         });
-        li.appendChild(span);
+        li.appendChild(row);
         li.appendChild(btn);
         listEl.appendChild(li);
       }
@@ -86,16 +146,34 @@
     }
 
     hostEl.textContent = activeHost;
-    if (isCoveredBy(activeHost, STATIC_HOSTS)) {
+    const activeDynamicHosts = dynamicHosts.filter((h) => !inactiveHosts.has(h));
+    const coveredRepaired = isCoveredBy(activeHost, Array.from(repairedHosts));
+    if (lastError) {
+      statusEl.textContent = lastError;
+      statusEl.className = 'status err';
+      toggleBtn.disabled = false;
+      toggleBtn.textContent = isCoveredBy(activeHost, activeDynamicHosts) ? 'Remove domain' : 'Add domain';
+    } else if (isCoveredBy(activeHost, STATIC_HOSTS)) {
       statusEl.textContent = 'Protected by manifest.json rule';
       statusEl.className = 'status ok';
       toggleBtn.disabled = true;
       toggleBtn.textContent = 'Built-in rule active';
-    } else if (isCoveredBy(activeHost, dynamicHosts)) {
+    } else if (coveredRepaired) {
+      statusEl.textContent = 'Restored toolbar rule — reload tab';
+      statusEl.className = 'status warn';
+      toggleBtn.disabled = false;
+      toggleBtn.textContent = 'Remove domain';
+      reloadBtn.hidden = false;
+    } else if (isCoveredBy(activeHost, activeDynamicHosts)) {
       statusEl.textContent = 'Protected via toolbar rule';
       statusEl.className = 'status ok';
       toggleBtn.disabled = false;
       toggleBtn.textContent = 'Remove domain';
+    } else if (isCoveredBy(activeHost, Array.from(inactiveHosts))) {
+      statusEl.textContent = 'Rule inactive after reload — re-add';
+      statusEl.className = 'status warn';
+      toggleBtn.disabled = false;
+      toggleBtn.textContent = 'Re-enable domain';
     } else {
       statusEl.textContent = 'Not yet covered by Guardlet';
       statusEl.className = 'status warn';
@@ -106,8 +184,10 @@
 
   toggleBtn.addEventListener('click', async () => {
     if (!activeHost) return;
-    if (dynamicHosts.includes(activeHost)) {
+    lastError = '';
+    if (dynamicHosts.includes(activeHost) && !inactiveHosts.has(activeHost)) {
       await unregisterHost(activeHost);
+      repairedHosts.delete(activeHost);
       await saveDynamicHosts(dynamicHosts.filter((h) => h !== activeHost));
       reloadBtn.hidden = false;
       return;
@@ -119,7 +199,15 @@
       statusEl.className = 'status err';
       return;
     }
-    await registerHost(activeHost);
+    try {
+      await registerHost(activeHost);
+    } catch (err) {
+      lastError = 'Registration failed: ' + (err && err.message ? err.message : String(err));
+      render();
+      return;
+    }
+    inactiveHosts.delete(activeHost);
+    repairedHosts.delete(activeHost);
     await saveDynamicHosts([...dynamicHosts, activeHost]);
     reloadBtn.hidden = false;
   });
@@ -132,6 +220,7 @@
   async function init() {
     const stored = await chrome.storage.local.get([STORAGE_KEY]);
     dynamicHosts = Array.isArray(stored[STORAGE_KEY]) ? stored[STORAGE_KEY] : [];
+    await verifyAndRepairRegistrations();
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab && tab.url && tab.url.startsWith('https://')) {

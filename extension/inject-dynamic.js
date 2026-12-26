@@ -3,7 +3,7 @@
   const GUARD = Symbol.for('__guardlet_mv3_v1__');
   if (window[GUARD]) return;
   Object.defineProperty(window, GUARD, { value: true, configurable: false });
-  Object.defineProperty(window, Symbol.for('__guardlet_mv3_v1_ver__'), { value: "1.2.5", configurable: true });
+  Object.defineProperty(window, Symbol.for('__guardlet_mv3_v1_ver__'), { value: "1.2.6", configurable: true });
 
   const maskNative = (fn, orig) => {
     try {
@@ -15,7 +15,7 @@
 
   const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com","flagsflyforever.com","succeedscene.com","pubimgs.net","merequartz.com","img.3lift.com"];
   const PROBE_PATH_RE = /\/(?:abd\/abd\.js(?:$|[?#])|aadetect\/|e\/dtb\/bid\/)/i;
-  const ADMIRAL_LOADER_PATH_RE = /^\/static\/js\/(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{7,12}\/[a-z0-9]{2,5}(?:\.js)?$/i;
+  const ADMIRAL_LOADER_PATH_RE = /^\/(?:static\/js|bundles)\/(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{7,12}\/[a-z0-9]{2,12}(?:\.js)?$/i;
   const BLANK_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const getBaseDomain = (h) => {
     const parts = String(h || '').toLowerCase().split('.').filter(Boolean);

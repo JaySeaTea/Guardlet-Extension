@@ -92,7 +92,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.5');
+  assert.equal(parsed.version, '1.2.6');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -870,7 +870,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
 
   // 1. Version Symbol exposed on both dynamic and static scripts
   assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1__')], true);
-  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.5');
+  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.6');
 
   const staticWin: Record<PropertyKey, unknown> = {
     location: { hostname: 'natashaskitchen.com', href: 'https://natashaskitchen.com/' },
@@ -879,7 +879,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
     setInterval: () => 2,
   };
   new Function('window', 'console', staticSrc)(staticWin, { info: () => {} });
-  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.5');
+  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.6');
 
   // 2. Nested mutation inside closed Shadow DOM (target has no .host, resolved via getRootNode())
   const shadowHost = new MockElement('DIV');
@@ -918,3 +918,145 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
   assert.equal(nestedArticle.removed, false);
   assert.equal(nestedBanner.removed, true);
 });
+
+test('Fox News v1.2.6 regression: popup.js detects cleared registrations after reload, auto-repairs permitted hosts, and intercepts third-party /bundles/ Admiral proxies', async () => {
+  const { buildPopupJs } = await import('./extensionLogic');
+
+  // 1. Third-party Admiral /bundles/ proxy script intercepted; vendor and same-site pass through
+  const dynSrc = buildInjectDynamicScript(DEFAULT_CONFIG);
+  const nativeScriptSrcCalls: string[] = [];
+  class MockElement {
+    tagName = 'SCRIPT';
+    onerror: (() => void) | null = null;
+    onload: (() => void) | null = null;
+    _src = '';
+    setAttribute() {}
+    dispatchEvent(evt: { type: string }) {
+      if (evt.type === 'load' && typeof this.onload === 'function') this.onload();
+      return true;
+    }
+  }
+  class MockHTMLScriptElement extends MockElement {
+    declare src: string;
+  }
+  Object.defineProperty(MockHTMLScriptElement.prototype, 'src', {
+    get() { return (this as MockElement)._src; },
+    set(v: string) { nativeScriptSrcCalls.push(v); (this as MockElement)._src = v; },
+    configurable: true,
+  });
+  const win: Record<string, unknown> = {
+    location: { hostname: 'www.foxnews.com', href: 'https://www.foxnews.com/' },
+    confirm: () => true,
+    Element: MockElement,
+    HTMLScriptElement: MockHTMLScriptElement,
+    setTimeout: () => 1,
+    setInterval: () => 2,
+  };
+  new Function('window', 'console', dynSrc)(win, { info: () => {} });
+
+  const bundleScript = new MockHTMLScriptElement();
+  let bundleLoaded = false;
+  bundleScript.onerror = () => { throw new Error('onerror should be cleared'); };
+  bundleScript.onload = () => { bundleLoaded = true; };
+  bundleScript.src = 'https://screenandhire.com/bundles/k4tbyclu3/1qx1zmo3.js';
+  assert.equal(bundleScript.onerror, null);
+  await Promise.resolve();
+  assert.equal(bundleLoaded, true);
+
+  const xjzScript = new MockHTMLScriptElement();
+  xjzScript.src = 'https://hostwaves.com/static/js/nehe8phy8/xjz';
+  await Promise.resolve();
+  assert.equal(nativeScriptSrcCalls.length, 0);
+
+  const vendorBundle = new MockHTMLScriptElement();
+  vendorBundle.src = 'https://cdn.example.net/bundles/vendor/main.js';
+  const sameSiteBundle = new MockHTMLScriptElement();
+  sameSiteBundle.src = 'https://www.foxnews.com/bundles/k4tbyclu3/1qx1zmo3.js';
+  assert.deepEqual(nativeScriptSrcCalls, [
+    'https://cdn.example.net/bundles/vendor/main.js',
+    'https://www.foxnews.com/bundles/k4tbyclu3/1qx1zmo3.js',
+  ]);
+
+  // 2. popup.js auto-repairs missing script registration when origin permission is still granted
+  const runPopup = async (hasPermission: boolean) => {
+    const els = new Map<string, {
+      textContent: string;
+      className: string;
+      disabled: boolean;
+      hidden: boolean;
+      innerHTML: string;
+      children: unknown[];
+      listeners: Record<string, () => Promise<void> | void>;
+      appendChild: (c: unknown) => void;
+      addEventListener: (e: string, cb: () => Promise<void> | void) => void;
+    }>();
+    const makeEl = () => {
+      const el = {
+        textContent: '',
+        className: '',
+        disabled: false,
+        hidden: true,
+        innerHTML: '',
+        children: [] as unknown[],
+        listeners: {} as Record<string, () => Promise<void> | void>,
+        style: {} as Record<string, string>,
+        appendChild(c: unknown) { this.children.push(c); },
+        addEventListener(e: string, cb: () => Promise<void> | void) { this.listeners[e] = cb; },
+      };
+      return el;
+    };
+    for (const id of ['current-host', 'site-status', 'toggle-domain', 'reload-tab', 'dynamic-count', 'domain-list']) {
+      els.set(id, makeEl());
+    }
+    const registered: Array<{ id: string }> = [];
+    const mockChrome = {
+      storage: {
+        local: {
+          get: async () => ({ guardlet_dynamic_hosts: ['foxnews.com'] }),
+          set: async () => {},
+        },
+      },
+      tabs: {
+        query: async () => [{ id: 7, url: 'https://www.foxnews.com/' }],
+        reload: async () => {},
+      },
+      permissions: {
+        contains: async () => hasPermission,
+        request: async () => true,
+      },
+      scripting: {
+        getRegisteredContentScripts: async () => registered.slice(),
+        registerContentScripts: async (scripts: Array<{ id: string }>) => { registered.push(...scripts); },
+        unregisterContentScripts: async ({ ids }: { ids: string[] }) => {
+          for (const id of ids) {
+            const idx = registered.findIndex((s) => s.id === id);
+            if (idx >= 0) registered.splice(idx, 1);
+          }
+        },
+      },
+    };
+    const mockDoc = {
+      getElementById: (id: string) => els.get(id),
+      createElement: () => makeEl(),
+    };
+    const js = buildPopupJs(INITIAL_RULES, DEFAULT_CONFIG);
+    new Function('document', 'chrome', 'window', js)(mockDoc, mockChrome, { close: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    return { els, registered };
+  };
+
+  const repaired = await runPopup(true);
+  assert.equal(repaired.registered.length, 1);
+  assert.equal(repaired.registered[0].id, 'guardlet-dyn-foxnews_com');
+  assert.match(repaired.els.get('site-status')!.textContent, /Restored toolbar rule/i);
+  assert.equal(repaired.els.get('reload-tab')!.hidden, false);
+
+  const inactive = await runPopup(false);
+  assert.equal(inactive.registered.length, 0);
+  assert.match(inactive.els.get('site-status')!.textContent, /inactive after reload/i);
+  assert.equal(inactive.els.get('toggle-domain')!.textContent, 'Re-enable domain');
+  await inactive.els.get('toggle-domain')!.listeners.click?.();
+  assert.equal(inactive.registered.length, 1);
+  assert.equal(inactive.els.get('reload-tab')!.hidden, false);
+});
+
