@@ -99,7 +99,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.7');
+  assert.equal(parsed.version, '1.2.8');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -878,7 +878,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
 
   // 1. Version Symbol exposed on both dynamic and static scripts
   assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1__')], true);
-  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.7');
+  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.8');
 
   const staticWin: Record<PropertyKey, unknown> = {
     location: { hostname: 'natashaskitchen.com', href: 'https://natashaskitchen.com/' },
@@ -887,7 +887,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
     setInterval: () => 2,
   };
   new Function('window', 'console', staticSrc)(staticWin, { info: () => {} });
-  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.7');
+  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.8');
 
   // 2. Nested mutation inside closed Shadow DOM (target has no .host, resolved via getRootNode())
   const shadowHost = new MockElement('DIV');
@@ -1289,5 +1289,228 @@ test('Fox News article v1.2.7 regression: sweep removes late-styled nested dipfY
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(badges.get(20)?.text, '');
 });
+
+test('Yahoo News v1.2.8 regression: neutralizes report.error-report.com modal iframes, removes empty overlay shells on childList and src attribute mutations, unlocks scroll/pointer-events, and preserves fetch spoof across window.fetch reassignment', async () => {
+  const dynSrc = buildInjectDynamicScript(DEFAULT_CONFIG);
+  const REPORT_MODAL_URL =
+    'https://report.error-report.com/modal?eventId=&error=RmFpbGVkIHRvIGZldGNoIHNjcmlwdDogRXJyb3I6IEVycm9yOiBzY3JpcHQgbWFsZm9ybWVkLiBzb3VyY2UgbGVuZ3RoOiAwLCBYLUxlbmd0aDogbnVsbA==&domain=s.yimg.com&url=aHR0cHM6Ly93d3cueWFob28uY29tL25ld3Mv';
+
+  const nativeIframeSrcCalls: string[] = [];
+  const nativeSetAttrCalls: Array<[string, string, string]> = [];
+  const observers: Array<(mutations: Array<{ type?: string; addedNodes?: unknown[]; target?: unknown }>) => void> = [];
+
+  class MockMutationObserver {
+    cb: (mutations: Array<{ type?: string; addedNodes?: unknown[]; target?: unknown }>) => void;
+    observeOpts: Record<string, unknown> | null = null;
+    constructor(cb: (mutations: Array<{ type?: string; addedNodes?: unknown[]; target?: unknown }>) => void) {
+      this.cb = cb;
+      observers.push(cb);
+    }
+    observe(_target: unknown, opts: Record<string, unknown>) {
+      this.observeOpts = opts;
+    }
+    disconnect() {}
+  }
+
+  class MockElement {
+    tagName: string;
+    nodeType = 1;
+    isConnected = true;
+    removed = false;
+    textContent = '';
+    innerHTML = '';
+    parentElement: MockElement | null = null;
+    children: MockElement[] = [];
+    attrs = new Map<string, string>();
+    onerror: (() => void) | null = null;
+    _src = '';
+    _descendants: MockElement[] = [];
+    style: Record<string, string> & { removeProperty: (prop: string) => void };
+
+    constructor(tagName = 'DIV') {
+      this.tagName = tagName;
+      const st: Record<string, unknown> = {
+        position: '',
+        zIndex: '0',
+        overflow: '',
+        pointerEvents: '',
+        removeProperty(prop: string) {
+          delete st[prop];
+          if (prop === 'pointer-events') delete st.pointerEvents;
+        },
+      };
+      this.style = st as MockElement['style'];
+    }
+    getAttribute(name: string) {
+      return this.attrs.get(name) ?? (name === 'src' ? this._src : null);
+    }
+    setAttribute(name: string, value: string) {
+      nativeSetAttrCalls.push([this.tagName, name, value]);
+      this.attrs.set(name, value);
+      if (name === 'src') this._src = value;
+    }
+    querySelectorAll() {
+      return this._descendants;
+    }
+    querySelector() {
+      return null;
+    }
+    remove() {
+      this.removed = true;
+      this.isConnected = false;
+      if (this.parentElement) {
+        this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+      }
+    }
+  }
+
+  class MockHTMLIFrameElement extends MockElement {
+    declare src: string;
+    constructor() {
+      super('IFRAME');
+    }
+  }
+  Object.defineProperty(MockHTMLIFrameElement.prototype, 'src', {
+    get() { return (this as MockElement)._src; },
+    set(value: string) {
+      nativeIframeSrcCalls.push(value);
+      (this as MockElement)._src = value;
+      (this as MockElement).attrs.set('src', value);
+    },
+    configurable: true,
+  });
+
+  const body = new MockElement('BODY');
+  body.style.overflow = 'hidden';
+  body.style.pointerEvents = 'none';
+  const htmlEl = new MockElement('HTML');
+  htmlEl.style.overflow = 'hidden';
+
+  let nativeFetchCalls = 0;
+  let customWrapperCalls = 0;
+  const win: Record<PropertyKey, unknown> = {
+    location: { hostname: 'www.yahoo.com', href: 'https://www.yahoo.com/news/' },
+    confirm: () => true,
+    Element: MockElement,
+    HTMLIFrameElement: MockHTMLIFrameElement,
+    MutationObserver: MockMutationObserver,
+    document: {
+      documentElement: htmlEl,
+      body,
+      querySelectorAll: () => [],
+    },
+    getComputedStyle: (el: MockElement) => el.style,
+    fetch: (url: string) => {
+      nativeFetchCalls += 1;
+      return Promise.resolve({ ok: true, status: 200, url });
+    },
+    setTimeout: () => 1,
+    setInterval: () => 2,
+  };
+
+  new Function('window', 'console', dynSrc)(win, { info: () => {} });
+  assert.equal(win[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.8');
+
+  // 1. HTMLIFrameElement.prototype.src rewrites error-report modal to about:blank and removes it + empty shell
+  const shellA = new MockElement('DIV');
+  shellA.style.position = 'fixed';
+  shellA.style.zIndex = '2147483647';
+  const frameA = new MockHTMLIFrameElement();
+  frameA.parentElement = shellA;
+  shellA.children = [frameA];
+  frameA.onerror = () => { throw new Error('iframe onerror should be cleared'); };
+  frameA.src = REPORT_MODAL_URL;
+  assert.equal(frameA.onerror, null);
+  assert.equal(frameA._src, 'about:blank');
+  assert.ok(!nativeIframeSrcCalls.includes(REPORT_MODAL_URL));
+  await Promise.resolve();
+  assert.equal(frameA.removed, true);
+  assert.equal(shellA.removed, true);
+  assert.equal(body.style.overflow, undefined);
+  assert.equal(body.style.pointerEvents, undefined);
+  assert.equal(htmlEl.style.overflow, undefined);
+
+  // 2. setAttribute('src', ...) drops blocked iframe URL and normal embed iframe passes through
+  const frameB = new MockHTMLIFrameElement();
+  frameB.setAttribute('src', REPORT_MODAL_URL);
+  assert.equal(frameB._src, 'about:blank');
+  assert.ok(!nativeSetAttrCalls.some(([, n, v]) => n === 'src' && v === REPORT_MODAL_URL));
+
+  const legitFrame = new MockHTMLIFrameElement();
+  legitFrame.src = 'https://www.youtube.com/embed/abc123';
+  assert.equal(legitFrame._src, 'https://www.youtube.com/embed/abc123');
+
+  // 3. MutationObserver catches an empty wrapper div containing a blocked iframe (even with textContent === '')
+  const docObserverCb = observers[1];
+  const outerBackdrop = new MockElement('DIV');
+  const innerBox = new MockElement('DIV');
+  const injectedFrame = new MockHTMLIFrameElement();
+  injectedFrame._src = REPORT_MODAL_URL;
+  injectedFrame.attrs.set('src', REPORT_MODAL_URL);
+  injectedFrame.parentElement = innerBox;
+  innerBox.parentElement = outerBackdrop;
+  innerBox.children = [injectedFrame];
+  outerBackdrop.children = [innerBox];
+  outerBackdrop._descendants = [injectedFrame];
+  body.style.overflow = 'hidden';
+
+  docObserverCb([{ type: 'childList', addedNodes: [outerBackdrop] }]);
+  assert.equal(injectedFrame.removed, true);
+  assert.equal(innerBox.removed, true);
+  assert.equal(outerBackdrop.removed, true);
+  assert.equal(body.style.overflow, undefined);
+
+  // 4. MutationObserver attribute mutation catches src set via unpatched/cached native setter (like d[r] in Yahoo trace)
+  const bypassedFrame = new MockHTMLIFrameElement();
+  bypassedFrame._src = REPORT_MODAL_URL;
+  bypassedFrame.attrs.set('src', REPORT_MODAL_URL);
+  const bypassShell = new MockElement('DIV');
+  bypassShell.style.position = 'fixed';
+  bypassedFrame.parentElement = bypassShell;
+  bypassShell.children = [bypassedFrame];
+  docObserverCb([{ type: 'attributes', target: bypassedFrame }]);
+  assert.equal(bypassedFrame.removed, true);
+  assert.equal(bypassShell.removed, true);
+  assert.equal(legitFrame.removed, false);
+
+  // 5. Reassigning window.fetch (like Yahoo's d[i] wrapper) keeps Guardlet spoof active
+  const prevFetch = win.fetch as (u: string) => Promise<Response>;
+  win.fetch = function yahooWrapper(url: string) {
+    customWrapperCalls += 1;
+    return prevFetch(url);
+  };
+  const blockedAfterWrap = await (win.fetch as (u: string) => Promise<Response>)(
+    'https://error-report.com/report?type=negotiate_fail'
+  );
+  assert.equal(blockedAfterWrap.status, 200);
+  assert.equal(customWrapperCalls, 0);
+  assert.equal(nativeFetchCalls, 0);
+
+  const legitAfterWrap = await (win.fetch as (u: string) => Promise<Response>)(
+    'https://www.yahoo.com/api/news'
+  );
+  assert.equal(legitAfterWrap.status, 200);
+  assert.equal(customWrapperCalls, 1);
+  assert.equal(nativeFetchCalls, 1);
+
+  // Even a total replacement that discards origFetch stays guarded
+  let replacementCalls = 0;
+  win.fetch = function fullReplacement(url: string) {
+    replacementCalls += 1;
+    return Promise.resolve({ ok: true, status: 204, url });
+  };
+  const blockedAfterReplace = await (win.fetch as (u: string) => Promise<Response>)(
+    'https://content-loader.com/bundle.js'
+  );
+  assert.equal(blockedAfterReplace.status, 200);
+  assert.equal(replacementCalls, 0);
+
+  const legitAfterReplace = await (win.fetch as (u: string) => Promise<Response>)(
+    'https://www.yahoo.com/news/feed.json'
+  );
+  assert.equal(legitAfterReplace.status, 204);
+  assert.equal(replacementCalls, 1);
+});
+
 
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Guardlet Pi-hole Companion",
-  "version": "1.2.7",
-  "description": "Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, watchdog timer guard), toolbar popup, event-only background worker, and GitHub sync.",
+  "version": "1.2.8",
+  "description": "Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, iframe failover modal guard, watchdog timer guard), toolbar popup, event-only background worker, and GitHub sync.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
