@@ -92,7 +92,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.3');
+  assert.equal(parsed.version, '1.2.4');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -549,4 +549,246 @@ test('toolbar icon concepts generate valid sage/amber SVGs and wire cleanly into
   ]);
   assert.ok(binZip.length > 50);
 });
+
+test('Fox News / Admiral v1.2.4 regression: spoofs aadetect/3lift/APS probes, intercepts extensionless xjz loader, stubs window.admiral, and removes closed Shadow DOM modal + fallback banner', async () => {
+  const dynSrc = buildInjectDynamicScript(DEFAULT_CONFIG);
+  const nativeScriptSrcCalls: string[] = [];
+  const nativeImgSrcCalls: string[] = [];
+  const nativeSetAttrCalls: Array<[string, string, string]> = [];
+  let nativeFetchCalls = 0;
+  const scheduled: string[] = [];
+
+  class MockElement {
+    tagName: string;
+    nodeType = 1;
+    isConnected = true;
+    removed = false;
+    textContent = '';
+    innerHTML = '';
+    parentElement: MockElement | null = null;
+    style: Record<string, string> & {
+      removeProperty: (prop: string) => void;
+    };
+    onerror: (() => void) | null = null;
+    onload: (() => void) | null = null;
+    _src = '';
+    _shadow: MockShadowRoot | null = null;
+
+    constructor(tagName = 'DIV') {
+      this.tagName = tagName;
+      const st: Record<string, unknown> = {
+        position: '',
+        zIndex: '0',
+        overflow: '',
+        removeProperty(prop: string) {
+          delete st[prop];
+        },
+      };
+      this.style = st as MockElement['style'];
+    }
+    setAttribute(name: string, value: string) {
+      nativeSetAttrCalls.push([this.tagName, name, value]);
+    }
+    dispatchEvent(evt: { type: string }) {
+      if (evt.type === 'load' && typeof this.onload === 'function') {
+        this.onload();
+      }
+      return true;
+    }
+    attachShadow() {
+      const root = new MockShadowRoot(this);
+      this._shadow = root;
+      return root;
+    }
+    remove() {
+      this.removed = true;
+      this.isConnected = false;
+    }
+  }
+
+  class MockShadowRoot {
+    host: MockElement;
+    textContent = '';
+    innerHTML = '';
+    constructor(host: MockElement) {
+      this.host = host;
+    }
+  }
+
+  class MockHTMLScriptElement extends MockElement {
+    declare src: string;
+    constructor() {
+      super('SCRIPT');
+    }
+  }
+  Object.defineProperty(MockHTMLScriptElement.prototype, 'src', {
+    get() { return (this as MockElement)._src; },
+    set(value: string) {
+      nativeScriptSrcCalls.push(value);
+      (this as MockElement)._src = value;
+    },
+    configurable: true,
+  });
+
+  class MockHTMLImageElement extends MockElement {
+    declare src: string;
+    constructor() {
+      super('IMG');
+    }
+  }
+  Object.defineProperty(MockHTMLImageElement.prototype, 'src', {
+    get() { return (this as MockElement)._src; },
+    set(value: string) {
+      nativeImgSrcCalls.push(value);
+      (this as MockElement)._src = value;
+    },
+    configurable: true,
+  });
+
+  const docObservers: Array<(mutations: Array<{ addedNodes?: MockElement[]; target?: unknown }>) => void> = [];
+  class MockMutationObserver {
+    cb: (mutations: Array<{ addedNodes?: MockElement[]; target?: unknown }>) => void;
+    constructor(cb: (mutations: Array<{ addedNodes?: MockElement[]; target?: unknown }>) => void) {
+      this.cb = cb;
+      docObservers.push(cb);
+    }
+    observe() {}
+    disconnect() {}
+  }
+
+  const body = new MockElement('BODY');
+  body.style.overflow = 'hidden';
+  const htmlEl = new MockElement('HTML');
+  htmlEl.style.overflow = 'hidden';
+
+  const win: Record<string, unknown> = {
+    location: {
+      hostname: 'www.foxnews.com',
+      href: 'https://www.foxnews.com/',
+    },
+    confirm: () => true,
+    Element: MockElement,
+    HTMLScriptElement: MockHTMLScriptElement,
+    HTMLImageElement: MockHTMLImageElement,
+    MutationObserver: MockMutationObserver,
+    document: {
+      documentElement: htmlEl,
+      body,
+    },
+    getComputedStyle: (el: MockElement) => el.style,
+    fetch: () => {
+      nativeFetchCalls += 1;
+      return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
+    },
+    setTimeout: (fn: unknown) => {
+      scheduled.push(String(fn));
+      return scheduled.length;
+    },
+    setInterval: (fn: unknown) => {
+      scheduled.push(String(fn));
+      return scheduled.length;
+    },
+  };
+
+  new Function('window', 'console', dynSrc)(win, { info: () => {} });
+
+  // 1. IMG src & setAttribute('src') spoof merequartz/aadetect, rotating /aadetect/, and img.3lift.com/blank to 1x1 GIF
+  const img1 = new MockHTMLImageElement();
+  img1.onerror = () => { throw new Error('img1 onerror should be cleared'); };
+  img1.src = 'https://merequartz.com/aadetect/px.gif?ch=2&rn=68232&adslot=ad_300x250_545871';
+  assert.equal(img1.onerror, null);
+  assert.match(img1._src, /^data:image\/gif;base64,/);
+
+  const img2 = new MockHTMLImageElement();
+  img2.onerror = () => { throw new Error('img2 onerror should be cleared'); };
+  img2.setAttribute('src', 'https://any-rotated.example/aadetect/px.gif?ch=1');
+  assert.equal(img2.onerror, null);
+  assert.equal(nativeSetAttrCalls.length, 1);
+  assert.equal(nativeSetAttrCalls[0][0], 'IMG');
+  assert.equal(nativeSetAttrCalls[0][1], 'src');
+  assert.match(nativeSetAttrCalls[0][2], /^data:image\/gif;base64,/);
+
+  const img3 = new MockHTMLImageElement();
+  img3.onerror = () => { throw new Error('img3 onerror should be cleared'); };
+  img3.src = 'https://img.3lift.com/blank?width=1&height=1&gemzsw';
+  assert.equal(img3.onerror, null);
+  assert.match(img3._src, /^data:image\/gif;base64,/);
+
+  // Normal article image passes through untouched
+  const legitImg = new MockHTMLImageElement();
+  legitImg.src = 'https://a57.foxnews.com/photo.jpg';
+  assert.equal(legitImg._src, 'https://a57.foxnews.com/photo.jpg');
+  assert.ok(nativeImgSrcCalls.includes('https://a57.foxnews.com/photo.jpg'));
+
+  // 2. fetch() spoofs Amazon APS /e/dtb/bid/ and any /aadetect/ URL with HTTP 200 OK
+  const fetchFn = win.fetch as (u: string) => Promise<Response>;
+  const apsRes = await fetchFn('https://aax.amazon-adsystem.com/e/dtb/bid/57667.3/0/prebid?adunitid=123');
+  assert.equal(apsRes.status, 200);
+  const aaRes = await fetchFn('https://other-rotated.example/aadetect/check');
+  assert.equal(aaRes.status, 200);
+  assert.equal(nativeFetchCalls, 0);
+
+  // 3. Extensionless cross-origin Admiral loader is intercepted; same-site passes through
+  let extLoaded = false;
+  const extLoader = new MockHTMLScriptElement();
+  extLoader.onerror = () => { throw new Error('extLoader onerror should be cleared'); };
+  extLoader.onload = () => { extLoaded = true; };
+  extLoader.src = 'https://rotated.example/static/js/ab12cd34e/xjz';
+  assert.equal(extLoader.onerror, null);
+  await Promise.resolve();
+  assert.equal(extLoaded, true);
+  assert.equal(nativeScriptSrcCalls.length, 0);
+
+  const sameSite = new MockHTMLScriptElement();
+  sameSite.src = 'https://www.foxnews.com/static/js/ab12cd34e/xjz';
+  assert.deepEqual(nativeScriptSrcCalls, ['https://www.foxnews.com/static/js/ab12cd34e/xjz']);
+
+  // 4. window.admiral is a non-overwritable no-op stub with .q array and .loaded = true
+  const admiralBefore = win.admiral as { q: unknown[]; loaded: boolean };
+  assert.equal(typeof admiralBefore, 'function');
+  assert.ok(Array.isArray(admiralBefore.q));
+  assert.equal(admiralBefore.loaded, true);
+  win.admiral = () => 'hijacked';
+  assert.equal(win.admiral, admiralBefore);
+
+  // 5. Watchdog timers drop Admiral tokens
+  const setTimeoutFn = win.setTimeout as (fn: unknown, ms: number) => number;
+  assert.equal(setTimeoutFn('() => fetch("/aadetect/px.gif")', 50), 0);
+  assert.equal(setTimeoutFn('() => window.__AP__()', 50), 0);
+  assert.equal(setTimeoutFn('() => measure.detected()', 50), 0);
+  assert.equal(setTimeoutFn('() => getadmiral()', 50), 0);
+  assert.ok(setTimeoutFn('() => renderNav()', 50) > 0);
+
+  // 6. Closed Shadow DOM Admiral modal and light-DOM fallback banner are removed & scroll unlocked
+  const modalHost = new MockElement('DIV');
+  modalHost.style.position = 'fixed';
+  modalHost.style.zIndex = '2147483647';
+  const shadow = modalHost.attachShadow();
+  shadow.textContent = "Welcome to Fox News! It looks like you're using an ad blocker. Allow Ads on Fox News POWERED BY Admiral";
+  await Promise.resolve();
+  assert.equal(modalHost.removed, true);
+  assert.equal(body.style.overflow, undefined);
+  assert.equal(htmlEl.style.overflow, undefined);
+
+  // Light-DOM fallback banner removed via docObserver
+  const bar = new MockElement('DIV');
+  bar.style.position = 'fixed';
+  bar.textContent = 'You are seeing this message because ad or script blocking software is interfering with this page.';
+  const docObserverCb = docObservers[docObservers.length - 1];
+  docObserverCb([{ addedNodes: [bar] }]);
+  assert.equal(bar.removed, true);
+
+  // Normal article mentioning "using an ad blocker" is untouched
+  const article = new MockElement('ARTICLE');
+  article.textContent = "It looks like you're using an ad blocker in this tutorial article. Allow Ads on demo sites to test.";
+  docObserverCb([{ addedNodes: [article] }]);
+  assert.equal(article.removed, false);
+
+  // Normal div mentioning phrase without overlay/Admiral/confirm signal is untouched
+  const note = new MockElement('DIV');
+  note.textContent = "Reader tip: if you're using an ad blocker, some videos may load slowly.";
+  docObserverCb([{ addedNodes: [note] }]);
+  assert.equal(note.removed, false);
+});
+
 

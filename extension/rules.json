@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "version": "1.2.3",
-  "updatedAt": "2026-12-25",
+  "version": "1.2.4",
+  "updatedAt": "2026-12-26",
   "includeSubdomains": true,
   "loaderDefense": {
     "spoofFetchAndXhr": true,
@@ -18,7 +18,9 @@
       "slickstream.com",
       "flagsflyforever.com",
       "succeedscene.com",
-      "pubimgs.net"
+      "pubimgs.net",
+      "merequartz.com",
+      "img.3lift.com"
     ]
   },
   "rules": [

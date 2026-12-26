@@ -12,11 +12,13 @@ export const DEFAULT_BLOCKED_LOADER_DOMAINS = [
   'flagsflyforever.com',
   'succeedscene.com',
   'pubimgs.net',
+  'merequartz.com',
+  'img.3lift.com',
 ];
 
 export const DEFAULT_CONFIG: ExtensionConfig = {
   name: 'Guardlet Pi-hole Companion',
-  version: '1.2.3',
+  version: '1.2.4',
   description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, watchdog timer guard), toolbar popup, and GitHub sync.',
   includeSubdomains: true,
   includePopup: true,
