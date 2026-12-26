@@ -3,7 +3,7 @@
   const GUARD = Symbol.for('__guardlet_mv3_v1__');
   if (window[GUARD]) return;
   Object.defineProperty(window, GUARD, { value: true, configurable: false });
-  Object.defineProperty(window, Symbol.for('__guardlet_mv3_v1_ver__'), { value: "1.2.6", configurable: true });
+  Object.defineProperty(window, Symbol.for('__guardlet_mv3_v1_ver__'), { value: "1.2.7", configurable: true });
 
   const RULES = [
     {
@@ -373,10 +373,23 @@
     const html = root ? root.innerHTML : el.innerHTML;
     const host = findRemovableHost(el, isShadowHost) || el;
     if (SKIP_TAGS.test(String(host.tagName || ''))) return false;
+    if (!isOverlayLike(host) && typeof host.querySelector === 'function') {
+      try {
+        if (host.querySelector('main, article')) return false;
+      } catch (_) {}
+    }
     if (!matchesWallContent(text, html, isShadowHost, host)) return false;
     if (typeof host.remove === 'function') {
 
+      const parent = host.parentElement;
       host.remove();
+      if (parent && parent.nodeType === 1 && !SKIP_TAGS.test(String(parent.tagName || ''))) {
+        const pText = String(parent.textContent || '').trim();
+        const pChildren = parent.children ? parent.children.length : 0;
+        if (!pText && pChildren === 0 && typeof parent.remove === 'function') {
+          parent.remove();
+        }
+      }
       unlockScroll();
       return true;
     }
@@ -410,12 +423,33 @@
   }
   if (window.document && typeof window.MutationObserver === 'function') {
     const OVERLAY_SELECTOR = '[role="dialog"], [style*="fixed" i], [style*="sticky" i], aside, footer, div[class*="admiral" i], div[id*="admiral" i]';
+    const SWEEP_SELECTOR = 'body > div, body > section, body > aside, [role="dialog"], [style*="fixed" i], [style*="2147483647"]';
+    const scanNestedDivs = (container) => {
+      if (!container || typeof container.querySelectorAll !== 'function') return;
+      try {
+        const divs = container.querySelectorAll('div');
+        const limit = Math.min(divs.length, 30);
+        for (let d = 0; d < limit; d += 1) {
+          const inner = divs[d];
+          if (isOverlayLike(inner) && removeIfWall(inner, inner, false)) return;
+        }
+      } catch (_) {}
+    };
     const inspectNode = (node) => {
-      if (!node || node.nodeType !== 1) return;
+      if (!node) return;
+      if (node.nodeType === 3) {
+        if (node.parentElement) inspectNode(node.parentElement);
+        return;
+      }
+      if (node.nodeType !== 1) return;
       const shadow = trackedShadows && trackedShadows.get(node);
       if (shadow && removeIfWall(node, shadow, true)) return;
       if (removeIfWall(node, node, false)) return;
-      const tooLarge = String(node.textContent || '').length > 4000;
+      const nodeText = String(node.textContent || '');
+      if (nodeText.length > 0 && nodeText.length <= 4000 && WALL_PHRASE_RE.test(nodeText + ' ' + String(node.innerHTML || ''))) {
+        scanNestedDivs(node);
+      }
+      const tooLarge = nodeText.length > 4000;
       if ((tooLarge || SKIP_TAGS.test(String(node.tagName || ''))) && typeof node.querySelectorAll === 'function') {
         try {
           const list = node.querySelectorAll(OVERLAY_SELECTOR);
@@ -428,6 +462,32 @@
           }
         } catch (_) {}
       }
+    };
+    const runSweep = () => {
+      if (!window.document || typeof window.document.querySelectorAll !== 'function') return;
+      try {
+        const nodes = window.document.querySelectorAll(SWEEP_SELECTOR);
+        const limit = Math.min(nodes.length, 60);
+        for (let i = 0; i < limit; i += 1) {
+          const cand = nodes[i];
+          if (!cand || cand.nodeType !== 1) continue;
+          const shadow = trackedShadows && trackedShadows.get(cand);
+          if (shadow && removeIfWall(cand, shadow, true)) continue;
+          if (removeIfWall(cand, cand, false)) continue;
+          const txt = String(cand.textContent || '');
+          if (txt.length > 0 && txt.length <= 4000 && (WALL_PHRASE_RE.test(txt) || BAR_PHRASE_RE.test(txt))) {
+            scanNestedDivs(cand);
+          }
+        }
+      } catch (_) {}
+    };
+    let sweepTimer = null;
+    const scheduleSweep = () => {
+      if (sweepTimer != null || typeof window.setTimeout !== 'function') return;
+      sweepTimer = window.setTimeout(() => {
+        sweepTimer = null;
+        runSweep();
+      }, 250);
     };
     const resolveShadowRoot = (node) => {
       if (!node) return null;
@@ -454,22 +514,40 @@
       }
     });
     const docObserver = new window.MutationObserver((mutations) => {
+      let sawStyle = false;
       for (let i = 0; i < mutations.length; i += 1) {
-        const added = mutations[i].addedNodes || [];
+        const m = mutations[i];
+        const added = m.addedNodes || [];
         for (let j = 0; j < added.length; j += 1) {
-          inspectNode(added[j]);
+          const node = added[j];
+          if (node && node.nodeType === 1 && String(node.tagName || '').toUpperCase() === 'STYLE') {
+            sawStyle = true;
+          }
+          inspectNode(node);
+        }
+        if (m.target && m.target.nodeType === 1 && !SKIP_TAGS.test(String(m.target.tagName || ''))) {
+          const tLen = String(m.target.textContent || '').length;
+          if (tLen > 0 && tLen <= 4000) removeIfWall(m.target, m.target, false);
         }
       }
+      if (sawStyle) scheduleSweep();
     });
     const startObserve = () => {
       const root = window.document.documentElement;
       if (root) {
         try { docObserver.observe(root, { childList: true, subtree: true }); } catch (_) {}
       }
+      runSweep();
     };
     startObserve();
+    if (typeof window.setTimeout === 'function') {
+      window.setTimeout(runSweep, 400);
+      window.setTimeout(runSweep, 1500);
+      window.setTimeout(runSweep, 3500);
+    }
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('DOMContentLoaded', startObserve, { once: true });
+      window.addEventListener('load', runSweep, { once: true });
     }
   }
 

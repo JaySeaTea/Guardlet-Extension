@@ -18,10 +18,12 @@ export const DEFAULT_BLOCKED_LOADER_DOMAINS = [
 
 export const DEFAULT_CONFIG: ExtensionConfig = {
   name: 'Guardlet Pi-hole Companion',
-  version: '1.2.6',
-  description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, watchdog timer guard), toolbar popup, and GitHub sync.',
+  version: '1.2.7',
+  description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, watchdog timer guard), toolbar popup, event-only background worker, and GitHub sync.',
   includeSubdomains: true,
   includePopup: true,
+  includeBackgroundWorker: true,
+  backgroundAlerts: true,
   maskToString: true,
   silentFallbackLog: false,
   toolbarIcon: 'amber-ward',

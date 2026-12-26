@@ -1,17 +1,17 @@
 # Guardlet Pi-hole Companion
 
 A minimal Manifest V3 browser extension designed to run alongside Pi-hole.
-It injects a small `MAIN`-world scriptlet strictly on your chosen domains at `document_start`, with **zero background service worker**.
+It injects a small `MAIN`-world scriptlet strictly on your chosen domains at `document_start`, with a tiny **event-only background worker** that restores popup-added domains after reloads and badges uncovered sites running ads or anti-adblock scripts.
 
 ## Included features
-- No background service worker (`background` field omitted — MV3 service workers cannot intercept JS `onerror` cascades or spoof response bodies anyway)
-- No `<all_urls>` permission requested at install time
+- Event-only `background.js` service worker that auto-restores dynamic domain rules after extension reloads/updates and shows an amber `!` or `AD` toolbar badge on uncovered sites running anti-adblock or ad scripts
+- Uses `webRequest` + `https://*/*` strictly in the background listener to alert you on uncovered tabs; `MAIN`-world injection still only runs on domains you add
 - Proactive `MAIN`-world anti-Ad-Shield layers at `document_start`:
   - Defuses `<script src>` / `setAttribute("src", ...)` for blocked loader domains with a synthetic `load` event (stops `onerror` cascades before `ERR_CONNECTION_REFUSED` occurs)
   - Spoofs `fetch()` and `XMLHttpRequest` calls to blocked loader/telemetry domains (e.g. `error-report.com` `negotiate_fail`) with HTTP `200 OK`
   - Neutralizes `setTimeout`/`setInterval` watchdog retry timers referencing anti-adblock markers while letting normal timers run
   - Keeps `window.confirm()` / `window.alert()` suppression as a final safety net
-- On-demand toolbar popup (`popup.html`) with one-click **Add domain** using `activeTab`, `scripting`, and optional per-host permissions
+- On-demand toolbar popup (`popup.html`) with one-click **Add domain** and live detection alerts
 - Canonical `rules.json` file tracked in Git alongside the extension files
 - Built-in static domains: natashaskitchen.com
 

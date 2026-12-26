@@ -9,13 +9,17 @@
   <main class="shell">
     <header class="head">
       <span class="brand">Guardlet</span>
-      <span class="meta">v1.2.6</span>
+      <span class="meta">v1.2.7</span>
     </header>
 
     <section class="card">
       <p class="label">Current site</p>
       <p id="current-host" class="host">Reading tab…</p>
       <p id="site-status" class="status">Checking rule scope…</p>
+      <div id="detect-alert" class="alert" hidden>
+        <p id="detect-title" class="alert-title">Anti-adblock activity detected</p>
+        <p id="detect-list" class="alert-list"></p>
+      </div>
       <div class="actions">
         <button id="toggle-domain" class="btn-primary" type="button" disabled>Add domain</button>
         <button id="reload-tab" class="btn-ghost" type="button" hidden>Reload tab</button>

@@ -41,6 +41,8 @@ export interface ExtensionConfig {
   description: string;
   includeSubdomains: boolean;
   includePopup: boolean;
+  includeBackgroundWorker?: boolean;
+  backgroundAlerts?: boolean;
   maskToString: boolean;
   silentFallbackLog: boolean;
   toolbarIcon?: IconConceptId;

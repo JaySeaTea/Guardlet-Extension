@@ -3,10 +3,14 @@
   const STATIC_HOSTS = ["natashaskitchen.com"];
   const SUBDOMAINS = true;
   const STORAGE_KEY = 'guardlet_dynamic_hosts';
+  const ALERTS_KEY = 'guardlet_tab_alerts';
   const SCRIPT_PREFIX = 'guardlet-dyn-';
 
   const hostEl = document.getElementById('current-host');
   const statusEl = document.getElementById('site-status');
+  const alertBox = document.getElementById('detect-alert');
+  const alertTitle = document.getElementById('detect-title');
+  const alertList = document.getElementById('detect-list');
   const toggleBtn = document.getElementById('toggle-domain');
   const reloadBtn = document.getElementById('reload-tab');
   const countEl = document.getElementById('dynamic-count');
@@ -17,6 +21,7 @@
   let dynamicHosts = [];
   let inactiveHosts = new Set();
   let repairedHosts = new Set();
+  let activeAlert = null;
   let lastError = '';
 
   const normalizeHost = (value) =>
@@ -180,6 +185,41 @@
       toggleBtn.disabled = false;
       toggleBtn.textContent = 'Add domain';
     }
+    if (alertBox) {
+      const alreadyProtected = isCoveredBy(activeHost, STATIC_HOSTS) || isCoveredBy(activeHost, activeDynamicHosts);
+      if (!alreadyProtected && activeAlert && Array.isArray(activeAlert.hits) && activeAlert.hits.length > 0) {
+        alertBox.hidden = false;
+        if (alertTitle) {
+          alertTitle.textContent = activeAlert.hasAntiAdblock
+            ? 'Anti-adblock detected — click Add domain'
+            : 'Ad scripts detected on this site';
+        }
+        if (alertList) {
+          alertList.textContent = activeAlert.hits.join(', ');
+        }
+      } else {
+        alertBox.hidden = true;
+      }
+    }
+  }
+
+  async function clearTabAlert(tabId) {
+    if (tabId == null) return;
+    activeAlert = null;
+    try {
+      if (chrome.action && typeof chrome.action.setBadgeText === 'function') {
+        await chrome.action.setBadgeText({ tabId, text: '' });
+      }
+      if (chrome.action && typeof chrome.action.setTitle === 'function') {
+        await chrome.action.setTitle({ tabId, title: 'Guardlet — Add domain' });
+      }
+      if (chrome.storage && chrome.storage.session) {
+        const res = await chrome.storage.session.get([ALERTS_KEY]);
+        const map = res && res[ALERTS_KEY] && typeof res[ALERTS_KEY] === 'object' ? { ...res[ALERTS_KEY] } : {};
+        delete map[String(tabId)];
+        await chrome.storage.session.set({ [ALERTS_KEY]: map });
+      }
+    } catch (_) {}
   }
 
   toggleBtn.addEventListener('click', async () => {
@@ -208,6 +248,7 @@
     }
     inactiveHosts.delete(activeHost);
     repairedHosts.delete(activeHost);
+    await clearTabAlert(activeTabId);
     await saveDynamicHosts([...dynamicHosts, activeHost]);
     reloadBtn.hidden = false;
   });
@@ -226,6 +267,11 @@
       if (tab && tab.url && tab.url.startsWith('https://')) {
         activeTabId = tab.id;
         activeHost = normalizeHost(new URL(tab.url).hostname);
+        if (chrome.storage && chrome.storage.session) {
+          const sess = await chrome.storage.session.get([ALERTS_KEY]);
+          const map = sess && sess[ALERTS_KEY] && typeof sess[ALERTS_KEY] === 'object' ? sess[ALERTS_KEY] : {};
+          activeAlert = map[String(activeTabId)] || null;
+        }
       }
     } catch (_) {}
     render();

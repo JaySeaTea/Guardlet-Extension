@@ -47,13 +47,13 @@ test('validateRulePattern catches invalid regex and flag identifiers', () => {
   assert.notEqual(validateRulePattern({ kind: 'globalFlag', matchMode: 'contains', pattern: '123bad', flagName: '123bad' }), null);
 });
 
-test('generated MV3 manifest enables toolbar popup with zero background service worker', () => {
+test('generated MV3 manifest enables toolbar popup and event-only background worker with opt-out', () => {
   const manifest = JSON.parse(buildManifestJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.background, undefined);
+  assert.deepEqual(manifest.background, { service_worker: 'background.js' });
   assert.equal(manifest.action.default_popup, 'popup.html');
-  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage']);
-  assert.deepEqual(manifest.optional_host_permissions, ['https://*/*']);
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'webRequest']);
+  assert.deepEqual(manifest.host_permissions, ['https://*/*']);
   assert.equal(manifest.content_scripts.length, 1);
   assert.equal(manifest.content_scripts[0].run_at, 'document_start');
   assert.equal(manifest.content_scripts[0].world, 'MAIN');
@@ -61,6 +61,13 @@ test('generated MV3 manifest enables toolbar popup with zero background service 
     'https://natashaskitchen.com/*',
     'https://*.natashaskitchen.com/*',
   ]);
+
+  const noWorker = JSON.parse(
+    buildManifestJson(INITIAL_RULES, { ...DEFAULT_CONFIG, includeBackgroundWorker: false })
+  );
+  assert.equal(noWorker.background, undefined);
+  assert.deepEqual(noWorker.permissions, ['activeTab', 'scripting', 'storage']);
+  assert.deepEqual(noWorker.optional_host_permissions, ['https://*/*']);
 });
 
 test('disabling toolbar popup returns manifest to zero permissions', () => {
@@ -92,7 +99,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.6');
+  assert.equal(parsed.version, '1.2.7');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -268,6 +275,7 @@ test('createZipBytes packages all inZip extension files including popup and GitH
   assert.ok(filenames.includes('popup.html'));
   assert.ok(filenames.includes('popup.js'));
   assert.ok(filenames.includes('popup.css'));
+  assert.ok(filenames.includes('background.js'));
   assert.ok(filenames.includes('inject-dynamic.js'));
   assert.ok(filenames.includes('rules.json'));
   assert.ok(filenames.includes('sync.sh'));
@@ -870,7 +878,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
 
   // 1. Version Symbol exposed on both dynamic and static scripts
   assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1__')], true);
-  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.6');
+  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.7');
 
   const staticWin: Record<PropertyKey, unknown> = {
     location: { hostname: 'natashaskitchen.com', href: 'https://natashaskitchen.com/' },
@@ -879,7 +887,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
     setInterval: () => 2,
   };
   new Function('window', 'console', staticSrc)(staticWin, { info: () => {} });
-  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.6');
+  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.7');
 
   // 2. Nested mutation inside closed Shadow DOM (target has no .host, resolved via getRootNode())
   const shadowHost = new MockElement('DIV');
@@ -1059,4 +1067,227 @@ test('Fox News v1.2.6 regression: popup.js detects cleared registrations after r
   assert.equal(inactive.registered.length, 1);
   assert.equal(inactive.els.get('reload-tab')!.hidden, false);
 });
+
+test('Fox News article v1.2.7 regression: sweep removes late-styled nested dipfYA modal and empty shell, text-node mutation triggers check, and background.js restores scripts + badges uncovered tabs', async () => {
+  const { buildBackgroundJs } = await import('./extensionLogic');
+
+  // 1. Late-styled nested modal (div.dipfYA inside static wrapper div) removed by sweep
+  const observers: Array<(mutations: Array<{ addedNodes?: unknown[]; target?: unknown }>) => void> = [];
+  const timers: Array<{ fn: () => void; ms: number }> = [];
+  class MockMutationObserver {
+    cb: (mutations: Array<{ addedNodes?: unknown[]; target?: unknown }>) => void;
+    constructor(cb: (mutations: Array<{ addedNodes?: unknown[]; target?: unknown }>) => void) {
+      this.cb = cb;
+      observers.push(cb);
+    }
+    observe() {}
+    disconnect() {}
+  }
+
+  class MockElement {
+    tagName: string;
+    nodeType = 1;
+    isConnected = true;
+    removed = false;
+    textContent = '';
+    innerHTML = '';
+    parentElement: MockElement | null = null;
+    children: MockElement[] = [];
+    style: Record<string, string> & { removeProperty: (prop: string) => void };
+    _descendants: MockElement[] = [];
+    constructor(tagName = 'DIV') {
+      this.tagName = tagName;
+      const st: Record<string, unknown> = {
+        position: '',
+        zIndex: '0',
+        overflow: '',
+        removeProperty(prop: string) { delete st[prop]; },
+      };
+      this.style = st as MockElement['style'];
+    }
+    querySelectorAll() {
+      return this._descendants;
+    }
+    querySelector() {
+      return null;
+    }
+    remove() {
+      this.removed = true;
+      this.isConnected = false;
+      for (const child of this.children) {
+        child.removed = true;
+        child.isConnected = false;
+      }
+      if (this.parentElement) {
+        this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+        if (this.parentElement.children.length === 0) this.parentElement.textContent = '';
+      }
+    }
+  }
+
+  const body = new MockElement('BODY');
+  body.style.overflow = 'hidden';
+  const htmlEl = new MockElement('HTML');
+  htmlEl.style.overflow = 'hidden';
+
+  const outerWrapper = new MockElement('DIV');
+  const modal = new MockElement('DIV');
+  modal.parentElement = outerWrapper;
+  outerWrapper.children = [modal];
+  outerWrapper._descendants = [modal];
+
+  const outerNoBadge = new MockElement('DIV');
+  const modalNoBadge = new MockElement('DIV');
+  modalNoBadge.parentElement = outerNoBadge;
+  outerNoBadge.children = [modalNoBadge];
+  outerNoBadge._descendants = [modalNoBadge];
+
+  const article = new MockElement('ARTICLE');
+  article.textContent = "Welcome to Fox News! It looks like you're using an ad blocker. Allow Ads on Fox News";
+
+  const doc = {
+    documentElement: htmlEl,
+    body,
+    querySelectorAll: () => [outerWrapper, outerNoBadge, article],
+  };
+
+  const win: Record<string, unknown> = {
+    location: { hostname: 'www.foxnews.com', href: 'https://www.foxnews.com/world/sample' },
+    confirm: () => true,
+    Element: MockElement,
+    MutationObserver: MockMutationObserver,
+    document: doc,
+    getComputedStyle: (el: MockElement) => el.style,
+    setTimeout: (fn: () => void, ms: number) => {
+      timers.push({ fn, ms });
+      return timers.length;
+    },
+    setInterval: () => 1,
+  };
+  new Function('window', 'console', buildInjectDynamicScript(DEFAULT_CONFIG))(win, { info: () => {} });
+
+  // Initially unstyled wrappers + empty modals survive
+  assert.equal(outerWrapper.removed, false);
+  assert.equal(modal.removed, false);
+  assert.equal(outerNoBadge.removed, false);
+  assert.equal(modalNoBadge.removed, false);
+
+  // Case A: Admiral applies CSS (.dipfYA -> fixed, z-index: 2147483647) with pubimgs.net HTML on wrapper
+  modal.style.position = 'fixed';
+  modal.style.zIndex = '2147483647';
+  modal.textContent = "Welcome to Fox News!It looks like you're using an ad blocker. Our journalism is supported through advertising. Allow Ads on Fox News";
+  outerWrapper.textContent = modal.textContent;
+  outerWrapper.innerHTML = `<img src="https://pubimgs.net/badge_logo.svg" />`;
+
+  // Case B: Nested fixed modal without pubimgs.net or Admiral text inside a static wrapper div
+  modalNoBadge.style.position = 'fixed';
+  modalNoBadge.style.zIndex = '2147483647';
+  modalNoBadge.textContent = "Welcome to Fox News!It looks like you're using an ad blocker. Our journalism is supported through advertising. Allow Ads on Fox News";
+  outerNoBadge.textContent = modalNoBadge.textContent;
+
+  // Run the scheduled 400ms sweep
+  const sweep400 = timers.find((t) => t.ms === 400);
+  assert.ok(sweep400);
+  sweep400.fn();
+
+  assert.equal(modal.removed, true);
+  assert.equal(outerWrapper.removed, true);
+  assert.equal(modalNoBadge.removed, true);
+  assert.equal(outerNoBadge.removed, true);
+  assert.equal(article.removed, false);
+  assert.equal(body.style.overflow, undefined);
+  assert.equal(htmlEl.style.overflow, undefined);
+
+  // Text node added directly into a fixed wall triggers parent inspection
+  const lateWall = new MockElement('DIV');
+  lateWall.style.position = 'fixed';
+  lateWall.style.zIndex = '99999';
+  lateWall.textContent = "It looks like you're using an ad blocker. Continue without supporting";
+  const docObserverCb = observers[1];
+  docObserverCb([{ addedNodes: [{ nodeType: 3, parentElement: lateWall }] }]);
+  assert.equal(lateWall.removed, true);
+
+  // 2. Event-only background.js auto-restores permitted hosts and badges uncovered tabs
+  const registered: Array<{ id: string }> = [];
+  const badges = new Map<number, { text: string; color: string; title: string }>();
+  const sessionStore: Record<string, unknown> = {};
+  const listeners: Record<string, Array<(...args: unknown[]) => unknown>> = {};
+  const addListener = (name: string) => (cb: (...args: unknown[]) => unknown) => {
+    listeners[name] = listeners[name] || [];
+    listeners[name].push(cb);
+  };
+  const mockChrome = {
+    runtime: {
+      onInstalled: { addListener: addListener('onInstalled') },
+      onStartup: { addListener: addListener('onStartup') },
+    },
+    storage: {
+      local: { get: async () => ({ guardlet_dynamic_hosts: ['foxnews.com'] }) },
+      session: {
+        get: async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, sessionStore[k]])),
+        set: async (obj: Record<string, unknown>) => { Object.assign(sessionStore, obj); },
+      },
+      onChanged: { addListener: addListener('storageChanged') },
+    },
+    permissions: { contains: async () => true },
+    scripting: {
+      getRegisteredContentScripts: async () => registered.slice(),
+      registerContentScripts: async (scripts: Array<{ id: string }>) => { registered.push(...scripts); },
+    },
+    tabs: {
+      get: async () => ({ url: 'https://www.example-news.com/' }),
+      onUpdated: { addListener: addListener('tabUpdated') },
+      onRemoved: { addListener: addListener('tabRemoved') },
+    },
+    action: {
+      setBadgeText: async ({ tabId, text }: { tabId: number; text: string }) => {
+        const cur = badges.get(tabId) || { text: '', color: '', title: '' };
+        badges.set(tabId, { ...cur, text });
+      },
+      setBadgeBackgroundColor: async ({ tabId, color }: { tabId: number; color: string }) => {
+        const cur = badges.get(tabId) || { text: '', color: '', title: '' };
+        badges.set(tabId, { ...cur, color });
+      },
+      setTitle: async ({ tabId, title }: { tabId: number; title: string }) => {
+        const cur = badges.get(tabId) || { text: '', color: '', title: '' };
+        badges.set(tabId, { ...cur, title });
+      },
+    },
+    webRequest: {
+      onBeforeRequest: { addListener: addListener('onBeforeRequest') },
+      onErrorOccurred: { addListener: addListener('onErrorOccurred') },
+    },
+  };
+
+  const bgSrc = buildBackgroundJs(INITIAL_RULES, DEFAULT_CONFIG);
+  assert.doesNotThrow(() => new Function('chrome', bgSrc)(mockChrome));
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Auto-restored foxnews.com immediately on startup
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].id, 'guardlet-dyn-foxnews_com');
+
+  const onBefore = listeners.onBeforeRequest[0];
+  // Covered host (foxnews.com) is ignored
+  onBefore({ tabId: 10, url: 'https://merequartz.com/aadetect/px.gif', documentUrl: 'https://www.foxnews.com/' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(badges.get(10), undefined);
+
+  // Uncovered host triggers amber AD badge first, then escalates to ! on anti-adblock probe
+  onBefore({ tabId: 20, url: 'https://ads.jetpackdigital.com/tracking_pixel.gif', documentUrl: 'https://www.example-news.com/' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(badges.get(20)?.text, 'AD');
+  assert.equal(badges.get(20)?.color, '#f0b949');
+
+  onBefore({ tabId: 20, url: 'https://merequartz.com/aadetect/px.gif', documentUrl: 'https://www.example-news.com/' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(badges.get(20)?.text, '!');
+  assert.match(badges.get(20)?.title || '', /anti-adblock/i);
+
+  // Navigating clears the badge
+  listeners.tabUpdated[0](20, { status: 'loading' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(badges.get(20)?.text, '');
+});
+
 
