@@ -92,7 +92,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.4');
+  assert.equal(parsed.version, '1.2.5');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -791,4 +791,130 @@ test('Fox News / Admiral v1.2.4 regression: spoofs aadetect/3lift/APS probes, in
   assert.equal(note.removed, false);
 });
 
+test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, resolves nested closed Shadow DOM mutations, matches Continue without supporting, and scans banners inside large wrappers', async () => {
+  const dynSrc = buildInjectDynamicScript(DEFAULT_CONFIG);
+  const staticSrc = buildInjectScript(INITIAL_RULES, DEFAULT_CONFIG);
 
+  const observers: Array<(mutations: Array<{ addedNodes?: unknown[]; target?: unknown }>) => void> = [];
+  class MockMutationObserver {
+    cb: (mutations: Array<{ addedNodes?: unknown[]; target?: unknown }>) => void;
+    constructor(cb: (mutations: Array<{ addedNodes?: unknown[]; target?: unknown }>) => void) {
+      this.cb = cb;
+      observers.push(cb);
+    }
+    observe() {}
+    disconnect() {}
+  }
+
+  class MockShadowRoot {
+    host: MockElement;
+    textContent = '';
+    innerHTML = '';
+    constructor(host: MockElement) {
+      this.host = host;
+    }
+  }
+
+  class MockElement {
+    tagName: string;
+    nodeType = 1;
+    isConnected = true;
+    removed = false;
+    textContent = '';
+    innerHTML = '';
+    parentElement: MockElement | null = null;
+    parentNode: unknown = null;
+    style: Record<string, string> & { removeProperty: (prop: string) => void };
+    _descendants: MockElement[] = [];
+
+    constructor(tagName = 'DIV') {
+      this.tagName = tagName;
+      const st: Record<string, unknown> = {
+        position: '',
+        zIndex: '0',
+        overflow: '',
+        removeProperty(prop: string) {
+          delete st[prop];
+        },
+      };
+      this.style = st as MockElement['style'];
+    }
+    attachShadow() {
+      return new MockShadowRoot(this);
+    }
+    querySelectorAll() {
+      return this._descendants;
+    }
+    remove() {
+      this.removed = true;
+      this.isConnected = false;
+    }
+  }
+
+  const body = new MockElement('BODY');
+  body.style.overflow = 'hidden';
+  const htmlEl = new MockElement('HTML');
+  htmlEl.style.overflow = 'hidden';
+
+  const dynWin: Record<PropertyKey, unknown> = {
+    location: { hostname: 'www.foxnews.com', href: 'https://www.foxnews.com/' },
+    confirm: () => true,
+    Element: MockElement,
+    MutationObserver: MockMutationObserver,
+    document: { documentElement: htmlEl, body },
+    getComputedStyle: (el: MockElement) => el.style,
+    setTimeout: () => 1,
+    setInterval: () => 2,
+  };
+  new Function('window', 'console', dynSrc)(dynWin, { info: () => {} });
+
+  // 1. Version Symbol exposed on both dynamic and static scripts
+  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1__')], true);
+  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.5');
+
+  const staticWin: Record<PropertyKey, unknown> = {
+    location: { hostname: 'natashaskitchen.com', href: 'https://natashaskitchen.com/' },
+    confirm: () => true,
+    setTimeout: () => 1,
+    setInterval: () => 2,
+  };
+  new Function('window', 'console', staticSrc)(staticWin, { info: () => {} });
+  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.5');
+
+  // 2. Nested mutation inside closed Shadow DOM (target has no .host, resolved via getRootNode())
+  const shadowHost = new MockElement('DIV');
+  shadowHost.style.position = 'fixed';
+  shadowHost.style.zIndex = '2147483647';
+  const shadowRoot = shadowHost.attachShadow();
+  await Promise.resolve();
+  assert.equal(shadowHost.removed, false);
+
+  // Simulate late population matching "Continue without supporting" and mutating an inner node
+  shadowRoot.textContent = "Welcome to Fox News! It looks like you're using an ad blocker. Continue without supporting";
+  const innerEl = {
+    nodeType: 1,
+    parentNode: shadowRoot,
+    getRootNode: () => shadowRoot,
+  };
+  const shadowObserverCb = observers[0];
+  shadowObserverCb([{ target: innerEl }]);
+  assert.equal(shadowHost.removed, true);
+  assert.equal(body.style.overflow, undefined);
+  assert.equal(htmlEl.style.overflow, undefined);
+
+  // 3. Fallback banner nested inside a >4000-char wrapper is removed without removing wrapper or article
+  const wrapper = new MockElement('DIV');
+  wrapper.textContent = 'x'.repeat(5000);
+  const nestedBanner = new MockElement('DIV');
+  nestedBanner.style.position = 'fixed';
+  nestedBanner.textContent = 'You are seeing this message because ad or script blocking software is interfering with this page.';
+  const nestedArticle = new MockElement('ARTICLE');
+  nestedArticle.textContent = 'Full story mentioning ad or script blocking software is interfering with this page.';
+  wrapper._descendants = [nestedBanner, nestedArticle];
+
+  const docObserverCb = observers[1];
+  docObserverCb([{ addedNodes: [wrapper] }]);
+  assert.equal(wrapper.removed, false);
+  assert.equal(nestedArticle.removed, false);
+  assert.equal(nestedBanner.removed, true);
+});

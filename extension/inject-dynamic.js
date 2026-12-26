@@ -3,6 +3,7 @@
   const GUARD = Symbol.for('__guardlet_mv3_v1__');
   if (window[GUARD]) return;
   Object.defineProperty(window, GUARD, { value: true, configurable: false });
+  Object.defineProperty(window, Symbol.for('__guardlet_mv3_v1_ver__'), { value: "1.2.5", configurable: true });
 
   const maskNative = (fn, orig) => {
     try {
@@ -288,7 +289,7 @@
   } catch (_) {}
 
   const WALL_PHRASE_RE = /(using an ad\s*block|disable your ad\s*block|disabling your ad\s*block|allow ads on|powered by[\s\S]{0,40}admiral|pubimgs\.net)/i;
-  const WALL_CONFIRM_RE = /(allow ads|disabling your ad\s*block|disable your ad\s*block|before proceeding|supported through advertising|admiral)/i;
+  const WALL_CONFIRM_RE = /(allow ads|disabling your ad\s*block|disable your ad\s*block|before proceeding|supported through advertising|continue without supporting|admiral)/i;
   const BAR_PHRASE_RE = /ad or script blocking software is interfering with this page/i;
   const SKIP_TAGS = /^(HTML|BODY|HEAD|SCRIPT|STYLE|MAIN|ARTICLE|NAV|HEADER)$/i;
   const getStyle = (el) => {
@@ -357,6 +358,7 @@
     return false;
   };
   const trackedShadows = typeof WeakMap === 'function' ? new WeakMap() : null;
+  const shadowToHost = typeof WeakMap === 'function' ? new WeakMap() : null;
   let shadowObserver = null;
   if (window.Element && window.Element.prototype && typeof window.Element.prototype.attachShadow === 'function') {
     const nativeAttachShadow = window.Element.prototype.attachShadow;
@@ -364,6 +366,7 @@
       const root = Reflect.apply(nativeAttachShadow, this, arguments);
       if (trackedShadows && root) {
         trackedShadows.set(this, root);
+        if (shadowToHost) shadowToHost.set(root, this);
         try {
           if (shadowObserver) shadowObserver.observe(root, { childList: true, subtree: true });
         } catch (_) {}
@@ -381,18 +384,46 @@
     } catch (_) {}
   }
   if (window.document && typeof window.MutationObserver === 'function') {
+    const OVERLAY_SELECTOR = '[role="dialog"], [style*="fixed" i], [style*="sticky" i], aside, footer, div[class*="admiral" i], div[id*="admiral" i]';
     const inspectNode = (node) => {
       if (!node || node.nodeType !== 1) return;
       const shadow = trackedShadows && trackedShadows.get(node);
       if (shadow && removeIfWall(node, shadow, true)) return;
-      removeIfWall(node, node, false);
+      if (removeIfWall(node, node, false)) return;
+      const tooLarge = String(node.textContent || '').length > 4000;
+      if ((tooLarge || SKIP_TAGS.test(String(node.tagName || ''))) && typeof node.querySelectorAll === 'function') {
+        try {
+          const list = node.querySelectorAll(OVERLAY_SELECTOR);
+          const limit = Math.min(list.length, 60);
+          for (let k = 0; k < limit; k += 1) {
+            const child = list[k];
+            const childShadow = trackedShadows && trackedShadows.get(child);
+            if (childShadow && removeIfWall(child, childShadow, true)) continue;
+            removeIfWall(child, child, false);
+          }
+        } catch (_) {}
+      }
+    };
+    const resolveShadowRoot = (node) => {
+      if (!node) return null;
+      if (typeof node.getRootNode === 'function') {
+        try { return node.getRootNode(); } catch (_) {}
+      }
+      let cur = node;
+      while (cur && cur.parentNode) cur = cur.parentNode;
+      return cur;
     };
     shadowObserver = new window.MutationObserver((mutations) => {
       for (let i = 0; i < mutations.length; i += 1) {
         const t = mutations[i].target;
-        const host = t && t.host ? t.host : null;
-        if (host && trackedShadows) {
-          const root = trackedShadows.get(host);
+        const rootNode = resolveShadowRoot(t);
+        const host =
+          (rootNode && shadowToHost && shadowToHost.get(rootNode)) ||
+          (rootNode && rootNode.host) ||
+          (t && t.host) ||
+          null;
+        if (host) {
+          const root = (trackedShadows && trackedShadows.get(host)) || rootNode;
           if (root) removeIfWall(host, root, true);
         }
       }
