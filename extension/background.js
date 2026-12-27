@@ -6,7 +6,7 @@
   const ALERTS_KEY = 'guardlet_tab_alerts';
   const SCRIPT_PREFIX = 'guardlet-dyn-';
   const ENABLE_ALERTS = true;
-  const ANTI_ADBLOCK_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com","flagsflyforever.com","succeedscene.com","pubimgs.net","merequartz.com","img.3lift.com"];
+  const ANTI_ADBLOCK_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com","flagsflyforever.com","succeedscene.com","pubimgs.net","merequartz.com","img.3lift.com","athwartwhoafat.com","maturequart.com","softlypacesock.com"];
   const AD_DOMAINS = ['googlesyndication.com', 'doubleclick.net', 'amazon-adsystem.com', 'adnxs.com', '3lift.com', 'pubmatic.com', 'taboola.com', 'openx.net', 'jetpackdigital.com'];
   const PROBE_PATH_RE = /\/(?:abd\/abd\.js(?:$|[?#])|aadetect\/|e\/dtb\/bid\/)/i;
   const ADMIRAL_LOADER_PATH_RE = /^\/(?:static\/js|bundles)\/(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{7,12}\/[a-z0-9]{2,12}(?:\.js)?$/i;
@@ -110,6 +110,14 @@
       if (PROBE_PATH_RE.test(parsed.pathname + parsed.search)) return { kind: 'anti-adblock', label: reqHost };
       if (ADMIRAL_LOADER_PATH_RE.test(parsed.pathname) && normalizeHost(reqHost) !== normalizeHost(pageHost)) {
         return { kind: 'anti-adblock', label: reqHost };
+      }
+      const sm = parsed.pathname.match(/^\/script\/([^/]+)\.js$/i);
+      if (sm && normalizeHost(reqHost) !== normalizeHost(pageHost)) {
+        const nh = normalizeHost(sm[1]);
+        const ph = normalizeHost(pageHost);
+        if (ph && (nh === ph || nh.endsWith('.' + ph) || ph.endsWith('.' + nh))) {
+          return { kind: 'anti-adblock', label: reqHost };
+        }
       }
       const adDomain = matchesDomainList(reqHost, AD_DOMAINS);
       if (adDomain) return { kind: 'ads', label: adDomain };

@@ -99,7 +99,7 @@ test('GitHub raw URL builder and config validation work accurately', () => {
 test('buildRulesJson and inject-dynamic.js produce valid syncable outputs with anti-loop defenses', async () => {
   const parsed = JSON.parse(buildRulesJson(INITIAL_RULES, DEFAULT_CONFIG));
   assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.version, '1.2.8');
+  assert.equal(parsed.version, '1.2.9');
   assert.equal(parsed.loaderDefense.spoofFetchAndXhr, true);
   assert.equal(parsed.loaderDefense.defuseScriptOnerror, true);
   assert.equal(parsed.loaderDefense.guardWatchdogTimers, true);
@@ -878,7 +878,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
 
   // 1. Version Symbol exposed on both dynamic and static scripts
   assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1__')], true);
-  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.8');
+  assert.equal(dynWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.9');
 
   const staticWin: Record<PropertyKey, unknown> = {
     location: { hostname: 'natashaskitchen.com', href: 'https://natashaskitchen.com/' },
@@ -887,7 +887,7 @@ test('Fox News / Admiral v1.2.5 regression: exposes hidden Symbol version tag, r
     setInterval: () => 2,
   };
   new Function('window', 'console', staticSrc)(staticWin, { info: () => {} });
-  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.8');
+  assert.equal(staticWin[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.9');
 
   // 2. Nested mutation inside closed Shadow DOM (target has no .host, resolved via getRootNode())
   const shadowHost = new MockElement('DIV');
@@ -1409,7 +1409,7 @@ test('Yahoo News v1.2.8 regression: neutralizes report.error-report.com modal if
   };
 
   new Function('window', 'console', dynSrc)(win, { info: () => {} });
-  assert.equal(win[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.8');
+  assert.equal(win[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.9');
 
   // 1. HTMLIFrameElement.prototype.src rewrites error-report modal to about:blank and removes it + empty shell
   const shellA = new MockElement('DIV');
@@ -1511,6 +1511,198 @@ test('Yahoo News v1.2.8 regression: neutralizes report.error-report.com modal if
   assert.equal(legitAfterReplace.status, 204);
   assert.equal(replacementCalls, 1);
 });
+
+test('Yahoo News v1.2.9 black-screen regression: spoofs rotating /script/<host>.js loaders with non-empty JS + X-Length, blocks nuclear head/body wipes, and flags /script/<host>.js in background.js', async () => {
+  const { buildBackgroundJs } = await import('./extensionLogic');
+  const dynSrc = buildInjectDynamicScript(DEFAULT_CONFIG);
+
+  let nativeFetchCalls = 0;
+  let nativeXhrCalls = 0;
+
+  class MockNode {
+    nodeType = 1;
+    parentElement: MockElement | null = null;
+    _text = 'initial';
+    declare textContent: string;
+    removeChild(child: MockNode) {
+      return child;
+    }
+  }
+  Object.defineProperty(MockNode.prototype, 'textContent', {
+    get() { return (this as MockNode)._text; },
+    set(v: string) { (this as MockNode)._text = v; },
+    configurable: true,
+  });
+
+  class MockElement extends MockNode {
+    tagName: string;
+    id = '';
+    _html = '<main>News</main>';
+    declare innerHTML: string;
+    removed = false;
+    constructor(tagName = 'DIV') {
+      super();
+      this.tagName = tagName;
+    }
+    querySelector() {
+      return null;
+    }
+    replaceChildren() {
+      this._html = '';
+    }
+    remove() {
+      this.removed = true;
+    }
+  }
+  Object.defineProperty(MockElement.prototype, 'innerHTML', {
+    get() { return (this as MockElement)._html; },
+    set(v: string) { (this as MockElement)._html = v; },
+    configurable: true,
+  });
+
+  function MockXHR(this: Record<string, unknown>) {
+    this.readyState = 0;
+    this.status = 0;
+  }
+  MockXHR.prototype.open = function open() {};
+  MockXHR.prototype.send = function send() { nativeXhrCalls += 1; };
+  MockXHR.prototype.getResponseHeader = function getResponseHeader() { return null; };
+
+  const htmlEl = new MockElement('HTML');
+  const headEl = new MockElement('HEAD');
+  headEl._html = '<link rel="stylesheet" href="app.css">';
+  const bodyEl = new MockElement('BODY');
+  bodyEl._html = '<div id="__next"><main>Yahoo News</main></div>';
+  bodyEl._text = 'Yahoo News';
+  const nextRoot = new MockElement('DIV');
+  nextRoot.id = '__next';
+  nextRoot.parentElement = bodyEl;
+  const tooltip = new MockElement('DIV');
+  tooltip.parentElement = bodyEl;
+
+  const win: Record<PropertyKey, unknown> = {
+    location: { hostname: 'www.yahoo.com', href: 'https://www.yahoo.com/news/' },
+    confirm: () => true,
+    Node: MockNode,
+    Element: MockElement,
+    XMLHttpRequest: MockXHR,
+    document: { documentElement: htmlEl, head: headEl, body: bodyEl },
+    fetch: (url: string) => {
+      nativeFetchCalls += 1;
+      return Promise.resolve({ ok: true, status: 200, url });
+    },
+    setTimeout: () => 1,
+    setInterval: () => 2,
+  };
+
+  new Function('window', 'console', dynSrc)(win, { info: () => {} });
+  assert.equal(win[Symbol.for('__guardlet_mv3_v1_ver__')], '1.2.9');
+
+  // 1. Known and unknown rotating cross-origin /script/www.yahoo.com.js loaders return non-empty JS + X-Length
+  const fetchFn = win.fetch as (u: string) => Promise<Response>;
+  for (const url of [
+    'https://athwartwhoafat.com/script/www.yahoo.com.js?hash=-200279183',
+    'https://maturequart.com/script/www.yahoo.com.js?hash=-200279183',
+    'https://brandnewrotating.example/script/www.yahoo.com.js?hash=999',
+  ]) {
+    const res = await fetchFn(url);
+    assert.equal(res.status, 200);
+    const body = await res.text();
+    assert.equal(body, '/* ok */');
+    assert.equal(res.headers.get('X-Length'), String(body.length));
+  }
+  assert.equal(nativeFetchCalls, 0);
+
+  // Same-site & unrelated third-party /script/jquery.min.js pass through
+  await fetchFn('https://www.yahoo.com/script/www.yahoo.com.js');
+  await fetchFn('https://cdn.example.net/script/jquery.min.js');
+  assert.equal(nativeFetchCalls, 2);
+
+  // XHR loader spoof returns matching body + X-Length header
+  const xhr = new (MockXHR as unknown as new () => Record<string, unknown>)();
+  (xhr.open as (m: string, u: string) => void)('GET', 'https://softlypacesock.com/script/www.yahoo.com.js?hash=-200279183');
+  (xhr.send as () => void)();
+  await Promise.resolve();
+  assert.equal(xhr.status, 200);
+  assert.equal(xhr.responseText, '/* ok */');
+  assert.equal((xhr.getResponseHeader as (k: string) => string | null)('X-Length'), '8');
+  assert.equal(nativeXhrCalls, 0);
+
+  // 2. Nuclear <head> / <body> wipes are blocked while normal node updates/removals work
+  headEl.innerHTML = '';
+  assert.equal(headEl.innerHTML, '<link rel="stylesheet" href="app.css">');
+  bodyEl.innerHTML = '';
+  assert.equal(bodyEl.innerHTML, '<div id="__next"><main>Yahoo News</main></div>');
+  bodyEl.innerHTML = '<iframe src="https://report.error-report.com/modal?eventId="></iframe>';
+  assert.equal(bodyEl.innerHTML, '<div id="__next"><main>Yahoo News</main></div>');
+  bodyEl.textContent = '';
+  assert.equal(bodyEl.textContent, 'Yahoo News');
+  headEl.replaceChildren();
+  assert.equal(headEl.innerHTML, '<link rel="stylesheet" href="app.css">');
+  bodyEl.replaceChildren();
+  assert.equal(bodyEl.innerHTML, '<div id="__next"><main>Yahoo News</main></div>');
+
+  htmlEl.remove();
+  headEl.remove();
+  bodyEl.remove();
+  nextRoot.remove();
+  assert.equal(htmlEl.removed, false);
+  assert.equal(headEl.removed, false);
+  assert.equal(bodyEl.removed, false);
+  assert.equal(nextRoot.removed, false);
+
+  // Normal tooltip removal & innerHTML update still succeed
+  tooltip.remove();
+  assert.equal(tooltip.removed, true);
+  tooltip.innerHTML = '<span>Updated</span>';
+  assert.equal(tooltip.innerHTML, '<span>Updated</span>');
+
+  // 3. background.js badges uncovered tabs requesting rotating cross-origin /script/<host>.js
+  const badges = new Map<number, { text: string; title: string }>();
+  const listeners: Record<string, Array<(...args: unknown[]) => unknown>> = {};
+  const addListener = (name: string) => (cb: (...args: unknown[]) => unknown) => {
+    listeners[name] = listeners[name] || [];
+    listeners[name].push(cb);
+  };
+  const sessionStore: Record<string, unknown> = {};
+  const mockChrome = {
+    runtime: { onInstalled: { addListener: addListener('onInstalled') }, onStartup: { addListener: addListener('onStartup') } },
+    storage: {
+      local: { get: async () => ({ guardlet_dynamic_hosts: [] }) },
+      session: {
+        get: async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, sessionStore[k]])),
+        set: async (obj: Record<string, unknown>) => { Object.assign(sessionStore, obj); },
+      },
+      onChanged: { addListener: addListener('onChanged') },
+    },
+    permissions: { contains: async () => true },
+    scripting: { getRegisteredContentScripts: async () => [], registerContentScripts: async () => {} },
+    tabs: { get: async () => ({ url: 'https://www.example-site.com/' }), onUpdated: { addListener: addListener('onUpdated') }, onRemoved: { addListener: addListener('onRemoved') } },
+    action: {
+      setBadgeText: async ({ tabId, text }: { tabId: number; text: string }) => {
+        badges.set(tabId, { text, title: badges.get(tabId)?.title || '' });
+      },
+      setBadgeBackgroundColor: async () => {},
+      setTitle: async ({ tabId, title }: { tabId: number; title: string }) => {
+        badges.set(tabId, { text: badges.get(tabId)?.text || '', title });
+      },
+    },
+    webRequest: {
+      onBeforeRequest: { addListener: addListener('onBeforeRequest') },
+      onErrorOccurred: { addListener: addListener('onErrorOccurred') },
+    },
+  };
+  new Function('chrome', buildBackgroundJs(INITIAL_RULES, DEFAULT_CONFIG))(mockChrome);
+  await new Promise((r) => setTimeout(r, 10));
+  listeners.onBeforeRequest[0]({
+    tabId: 99,
+    url: 'https://newrotatingdomain.example/script/www.example-site.com.js?hash=42',
+    documentUrl: 'https://www.example-site.com/',
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(badges.get(99)?.text, '!');
+});
+
 
 
 

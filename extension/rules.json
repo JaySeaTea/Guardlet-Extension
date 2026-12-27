@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "version": "1.2.8",
-  "updatedAt": "2026-12-26",
+  "version": "1.2.9",
+  "updatedAt": "2026-12-27",
   "includeSubdomains": true,
   "loaderDefense": {
     "spoofFetchAndXhr": true,
@@ -20,7 +20,10 @@
       "succeedscene.com",
       "pubimgs.net",
       "merequartz.com",
-      "img.3lift.com"
+      "img.3lift.com",
+      "athwartwhoafat.com",
+      "maturequart.com",
+      "softlypacesock.com"
     ]
   },
   "rules": [

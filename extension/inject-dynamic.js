@@ -3,7 +3,7 @@
   const GUARD = Symbol.for('__guardlet_mv3_v1__');
   if (window[GUARD]) return;
   Object.defineProperty(window, GUARD, { value: true, configurable: false });
-  Object.defineProperty(window, Symbol.for('__guardlet_mv3_v1_ver__'), { value: "1.2.8", configurable: true });
+  Object.defineProperty(window, Symbol.for('__guardlet_mv3_v1_ver__'), { value: "1.2.9", configurable: true });
 
   const maskNative = (fn, orig) => {
     try {
@@ -13,7 +13,7 @@
     return fn;
   };
 
-  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com","flagsflyforever.com","succeedscene.com","pubimgs.net","merequartz.com","img.3lift.com"];
+  const BLOCKED_DOMAINS = ["content-loader.com","html-load.com","html-load.cc","css-load.com","img-load.com","error-report.com","peacefulparrot.com","slickstream.com","flagsflyforever.com","succeedscene.com","pubimgs.net","merequartz.com","img.3lift.com","athwartwhoafat.com","maturequart.com","softlypacesock.com"];
   const PROBE_PATH_RE = /\/(?:abd\/abd\.js(?:$|[?#])|aadetect\/|e\/dtb\/bid\/)/i;
   const ADMIRAL_LOADER_PATH_RE = /^\/(?:static\/js|bundles)\/(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{7,12}\/[a-z0-9]{2,12}(?:\.js)?$/i;
   const BLANK_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -58,12 +58,34 @@
       return false;
     }
   };
-  const matchesBlockedScript = (rawUrl) => matchesBlockedDomain(rawUrl) || matchesAdmiralLoader(rawUrl);
+  const matchesAdshieldScriptPath = (rawUrl) => {
+    if (!rawUrl || !currentBaseDomain) return false;
+    const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
+    try {
+      const base = window.location && window.location.href ? window.location.href : 'https://example.com/';
+      const parsed = new URL(str, base);
+      const targetBase = getBaseDomain(parsed.hostname);
+      if (!targetBase || targetBase === currentBaseDomain) return false;
+      const m = parsed.pathname.match(/^\/script\/([^/]+)\.js$/i);
+      if (!m) return false;
+      const namedHost = m[1].toLowerCase().replace(/^www\./, '');
+      return namedHost === currentBaseDomain || namedHost.endsWith('.' + currentBaseDomain);
+    } catch (_) {
+      return false;
+    }
+  };
+  const matchesBlockedScript = (rawUrl) => matchesBlockedDomain(rawUrl) || matchesAdmiralLoader(rawUrl) || matchesAdshieldScriptPath(rawUrl);
   const matchesSpoofedRequest = (rawUrl) => {
     if (matchesBlockedScript(rawUrl)) return true;
     if (!rawUrl) return false;
     const str = typeof rawUrl === 'object' && rawUrl !== null && 'url' in rawUrl ? String(rawUrl.url) : String(rawUrl);
     return PROBE_PATH_RE.test(str);
+  };
+  let guardletRemoving = false;
+  const safeRemoveEl = (el) => {
+    if (!el || typeof el.remove !== 'function') return;
+    guardletRemoving = true;
+    try { el.remove(); } finally { guardletRemoving = false; }
   };
 
   const LOADER_HANDLER_RE = /(as_req_v1|_as_bfa_retry|error-report|html-load|content-loader|peacefulparrot|\.body\b[\s\S]{0,40}\.remove\()/i;
@@ -215,21 +237,25 @@
     } catch (_) {}
   }
 
-  const makeOkResponse = () => {
+  const ADSHIELD_SCRIPT_BODY = '/* ok */';
+  const ADSHIELD_SCRIPT_LEN = String(ADSHIELD_SCRIPT_BODY.length);
+  const makeOkResponse = (isScriptLoader) => {
+    const body = isScriptLoader ? ADSHIELD_SCRIPT_BODY : '';
+    const headersObj = isScriptLoader ? { 'Content-Type': 'application/javascript', 'X-Length': ADSHIELD_SCRIPT_LEN } : { 'Content-Type': 'application/javascript' };
     const Res = window.Response || (typeof Response === 'function' ? Response : null);
     if (Res) {
-      return new Res('', {
+      return new Res(body, {
         status: 200,
         statusText: 'OK',
-        headers: { 'Content-Type': 'application/javascript' },
+        headers: headersObj,
       });
     }
     return {
       ok: true,
       status: 200,
       statusText: 'OK',
-      headers: { get: () => 'application/javascript' },
-      text: () => Promise.resolve(''),
+      headers: { get: (k) => { const key = String(k || '').toLowerCase(); if (key === 'x-length') return isScriptLoader ? ADSHIELD_SCRIPT_LEN : null; if (key === 'content-type') return 'application/javascript'; return null; } },
+      text: () => Promise.resolve(body),
       json: () => Promise.resolve({}),
       clone() { return this; },
     };
@@ -240,8 +266,9 @@
     const wrapFetch = (target) => {
       const wrapped = function fetch(input) {
         if (matchesSpoofedRequest(input)) {
+          const isLoader = matchesAdshieldScriptPath(input);
 
-          return Promise.resolve(makeOkResponse());
+          return Promise.resolve(makeOkResponse(isLoader));
         }
         return Reflect.apply(target, this, arguments);
       };
@@ -279,14 +306,29 @@
       };
       const wrappedSend = function send() {
         if (blockedXhr.has(this)) {
+          const blockedUrl = blockedXhr.get(this);
+          const isLoader = matchesAdshieldScriptPath(blockedUrl);
+          const body = isLoader ? ADSHIELD_SCRIPT_BODY : '';
 
           const xhr = this;
           try {
             Object.defineProperty(xhr, 'readyState', { value: 4, configurable: true });
             Object.defineProperty(xhr, 'status', { value: 200, configurable: true });
             Object.defineProperty(xhr, 'statusText', { value: 'OK', configurable: true });
-            Object.defineProperty(xhr, 'response', { value: '', configurable: true });
-            Object.defineProperty(xhr, 'responseText', { value: '', configurable: true });
+            Object.defineProperty(xhr, 'response', { value: body, configurable: true });
+            Object.defineProperty(xhr, 'responseText', { value: body, configurable: true });
+            if (isLoader && typeof xhr.getResponseHeader === 'function') {
+              const origGetHeader = xhr.getResponseHeader;
+              Object.defineProperty(xhr, 'getResponseHeader', {
+                value: function getResponseHeader(name) {
+                  const key = String(name || '').toLowerCase();
+                  if (key === 'x-length') return ADSHIELD_SCRIPT_LEN;
+                  if (key === 'content-type') return 'application/javascript';
+                  return Reflect.apply(origGetHeader, this, arguments);
+                },
+                configurable: true,
+              });
+            }
           } catch (_) {}
           Promise.resolve().then(() => {
             const Evt = window.Event || (typeof Event === 'function' ? Event : null);
@@ -421,6 +463,122 @@
       cur = next;
     }
   };
+  const BLOCKED_WIPE_HTML_RE = /(?:error-report\.com|html-load\.com|content-loader\.com|peacefulparrot\.com)/i;
+  const isProtectedRoot = (el) => {
+    if (!el || el.nodeType !== 1 || !window.document) return false;
+    const d = window.document;
+    return el === d.documentElement || el === d.head || el === d.body;
+  };
+  const isHeadOrBody = (el) => {
+    if (!el || el.nodeType !== 1 || !window.document) return false;
+    const d = window.document;
+    return el === d.head || el === d.body;
+  };
+  const isContentContainer = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'MAIN' || tag === 'ARTICLE' || el.id === '__next') return true;
+    if (typeof el.querySelector === 'function') {
+      try { return Boolean(el.querySelector('main, article, #__next')); } catch (_) { return false; }
+    }
+    return false;
+  };
+  const isBlockedWipeArg = (arg) => {
+    if (arg == null) return false;
+    if (typeof arg === 'string') return BLOCKED_WIPE_HTML_RE.test(arg);
+    if (arg.nodeType === 1) {
+      if (String(arg.tagName || '').toUpperCase() === 'IFRAME' && isBlockedIframe(arg)) return true;
+      return BLOCKED_WIPE_HTML_RE.test(String(arg.innerHTML || ''));
+    }
+    return false;
+  };
+  if (window.Element && window.Element.prototype) {
+    const innerDesc = Object.getOwnPropertyDescriptor(window.Element.prototype, 'innerHTML');
+    if (innerDesc && typeof innerDesc.set === 'function') {
+      const nativeSetInner = innerDesc.set;
+      const wrappedSetInner = function setInnerHTML(value) {
+        if (isHeadOrBody(this)) {
+          const s = String(value == null ? '' : value);
+          if (!s.trim() || BLOCKED_WIPE_HTML_RE.test(s)) {
+
+            return value;
+          }
+        }
+        return Reflect.apply(nativeSetInner, this, arguments);
+      };
+      maskNative(wrappedSetInner, nativeSetInner);
+      try {
+        Object.defineProperty(window.Element.prototype, 'innerHTML', { get: innerDesc.get, set: wrappedSetInner, enumerable: innerDesc.enumerable, configurable: true });
+      } catch (_) {}
+    }
+    if (typeof window.Element.prototype.replaceChildren === 'function') {
+      const nativeReplace = window.Element.prototype.replaceChildren;
+      const wrappedReplace = function replaceChildren() {
+        if (isHeadOrBody(this) && (arguments.length === 0 || Array.prototype.every.call(arguments, isBlockedWipeArg))) {
+
+          return;
+        }
+        return Reflect.apply(nativeReplace, this, arguments);
+      };
+      maskNative(wrappedReplace, nativeReplace);
+      try {
+        Object.defineProperty(window.Element.prototype, 'replaceChildren', { value: wrappedReplace, writable: true, configurable: true });
+      } catch (_) {}
+    }
+    if (typeof window.Element.prototype.remove === 'function') {
+      const nativeRemove = window.Element.prototype.remove;
+      const wrappedRemove = function remove() {
+        if (isProtectedRoot(this)) {
+
+          return;
+        }
+        if (!guardletRemoving && window.document && this && this.parentElement === window.document.body && isContentContainer(this)) {
+
+          return;
+        }
+        return Reflect.apply(nativeRemove, this, arguments);
+      };
+      maskNative(wrappedRemove, nativeRemove);
+      try {
+        Object.defineProperty(window.Element.prototype, 'remove', { value: wrappedRemove, writable: true, configurable: true });
+      } catch (_) {}
+    }
+  }
+  if (window.Node && window.Node.prototype) {
+    const textDesc = Object.getOwnPropertyDescriptor(window.Node.prototype, 'textContent');
+    if (textDesc && typeof textDesc.set === 'function') {
+      const nativeSetText = textDesc.set;
+      const wrappedSetText = function setTextContent(value) {
+        if (isHeadOrBody(this) && !String(value == null ? '' : value).trim()) {
+
+          return value;
+        }
+        return Reflect.apply(nativeSetText, this, arguments);
+      };
+      maskNative(wrappedSetText, nativeSetText);
+      try {
+        Object.defineProperty(window.Node.prototype, 'textContent', { get: textDesc.get, set: wrappedSetText, enumerable: textDesc.enumerable, configurable: true });
+      } catch (_) {}
+    }
+    if (typeof window.Node.prototype.removeChild === 'function') {
+      const nativeRemoveChild = window.Node.prototype.removeChild;
+      const wrappedRemoveChild = function removeChild(child) {
+        if (isProtectedRoot(child)) {
+
+          return child;
+        }
+        if (!guardletRemoving && window.document && this === window.document.body && isContentContainer(child)) {
+
+          return child;
+        }
+        return Reflect.apply(nativeRemoveChild, this, arguments);
+      };
+      maskNative(wrappedRemoveChild, nativeRemoveChild);
+      try {
+        Object.defineProperty(window.Node.prototype, 'removeChild', { value: wrappedRemoveChild, writable: true, configurable: true });
+      } catch (_) {}
+    }
+  }
   const removeIfBlockedIframe = (el) => {
     if (!el || el.nodeType !== 1 || !isBlockedIframe(el)) return false;
 
@@ -429,7 +587,7 @@
       if (typeof el.setAttribute === 'function') el.setAttribute('src', 'about:blank');
     } catch (_) {}
     const parent = el.parentElement;
-    if (typeof el.remove === 'function') el.remove();
+    safeRemoveEl(el);
     pruneIframeShell(parent);
     unlockScroll();
     return true;
@@ -438,7 +596,7 @@
     removeBlockedIframeAndShell = (el) => {
       if (!el || el.nodeType !== 1 || !el.isConnected) return false;
       const parent = el.parentElement;
-      if (typeof el.remove === 'function') el.remove();
+      safeRemoveEl(el);
       pruneIframeShell(parent);
       unlockScroll();
       return true;
@@ -484,12 +642,12 @@
     if (typeof host.remove === 'function') {
 
       const parent = host.parentElement;
-      host.remove();
+      safeRemoveEl(host);
       if (parent && parent.nodeType === 1 && !SKIP_TAGS.test(String(parent.tagName || ''))) {
         const pText = String(parent.textContent || '').trim();
         const pChildren = parent.children ? parent.children.length : 0;
         if (!pText && pChildren === 0 && typeof parent.remove === 'function') {
-          parent.remove();
+          safeRemoveEl(parent);
         }
       }
       unlockScroll();

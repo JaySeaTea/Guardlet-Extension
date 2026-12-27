@@ -14,12 +14,15 @@ export const DEFAULT_BLOCKED_LOADER_DOMAINS = [
   'pubimgs.net',
   'merequartz.com',
   'img.3lift.com',
+  'athwartwhoafat.com',
+  'maturequart.com',
+  'softlypacesock.com',
 ];
 
 export const DEFAULT_CONFIG: ExtensionConfig = {
   name: 'Guardlet Pi-hole Companion',
-  version: '1.2.8',
-  description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, script onerror defusal, iframe failover modal guard, watchdog timer guard), toolbar popup, event-only background worker, and GitHub sync.',
+  version: '1.2.9',
+  description: 'Minimal MAIN-world anti-adblock scriptlets (fetch/XHR spoof, Ad-Shield loader & wipe guard, iframe modal guard, watchdog timer guard), toolbar popup, event-only background worker, and GitHub sync.',
   includeSubdomains: true,
   includePopup: true,
   includeBackgroundWorker: true,
